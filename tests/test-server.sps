@@ -23,6 +23,11 @@
 ;;;     none was open, and then the server has stopped;
 ;;;   - it logs `draining` with the connections it waits for, `drain-timeout`
 ;;;     at the deadline, and `stopped` at its end.
+;;; The reason the server stopped listening is table-tested too, every event
+;;; in every phase: none while it listens; `shutdown`, or `(listener-failed
+;;; errno)`, from the event that began the drain, kept through the drain and
+;;; once stopped, whatever comes after; and a state in no such shape, or
+;;; listening with a reason, is refused.
 ;;;
 ;;; Oracles: the step's vocabulary of events and actions; the limits'
 ;;; defaults, max-connections 10 000 (a connection that arrives over the cap
@@ -129,6 +134,71 @@
    (make-row "after the deadline too"
              'draining 0 #f (capped 5) '(connection-closed 0) '(stopped 0 #f ((log stopped))))))
 
+;; why-after : Phase (U #f Reason) Event -> (List Phase (U #f Reason))
+;; One step from a server in `phase` that stopped listening for `reason`, at
+;; most five connections open and a drain due at 11 000 ms: the phase it
+;; leaves and the reason it keeps.
+(define (why-after phase reason event)
+  (let-values (((s actions)
+                (server-step (make-server-state phase 0 (capped 5) (and (eq? phase 'draining) 11000) reason)
+                             event)))
+    (list (server-phase s) (server-reason s))))
+
+;; A reason row: what it shows, the phase and reason it starts from, the
+;; event, and the phase and reason it leaves.
+(define-record-type reason-row (fields name phase reason event expected))
+
+(define failed '(listener-failed EMFILE))
+
+(define reason-rows
+  (list
+   (make-reason-row "a server still listening has no reason after an arrival"
+                    'listening #f '(connection-arrived 0) '(listening #f))
+   (make-reason-row "a shutdown is the reason its drain began"
+                    'listening #f '(shutdown-requested 1000 3) '(draining shutdown))
+   (make-reason-row "and the reason it stopped, with none open"
+                    'listening #f '(shutdown-requested 1000 0) '(stopped shutdown))
+   (make-reason-row "a listener that fails is the reason, with its errno"
+                    'listening #f '(listener-failed EMFILE 1000 3) (list 'draining failed))
+   (make-reason-row "and with none open, whatever the errno"
+                    'listening #f '(listener-failed EINVAL 1000 0) '(stopped (listener-failed EINVAL)))
+   (make-reason-row "none after a tick while listening"
+                    'listening #f '(tick 1000) '(listening #f))
+   (make-reason-row "nor after a close"
+                    'listening #f '(connection-closed 0) '(listening #f))
+   (make-reason-row "an arrival while draining keeps the reason"
+                    'draining 'shutdown '(connection-arrived 1) '(draining shutdown))
+   (make-reason-row "a shutdown during a failure's drain leaves the failure the reason: the first cause wins"
+                    'draining failed '(shutdown-requested 2000 3) (list 'draining failed))
+   (make-reason-row "a failure during a shutdown's drain leaves the shutdown"
+                    'draining 'shutdown '(listener-failed EINVAL 2000 3) '(draining shutdown))
+   (make-reason-row "the drain's deadline keeps it"
+                    'draining failed '(tick 11000) (list 'draining failed))
+   (make-reason-row "the last close keeps it as the server stops"
+                    'draining 'shutdown '(connection-closed 0) '(stopped shutdown))
+   (make-reason-row "a failure's too"
+                    'draining failed '(connection-closed 0) (list 'stopped failed))
+   (make-reason-row "once stopped, an arrival changes nothing"
+                    'stopped 'shutdown '(connection-arrived 0) '(stopped shutdown))
+   (make-reason-row "nor a shutdown"
+                    'stopped failed '(shutdown-requested 3000 0) (list 'stopped failed))
+   (make-reason-row "nor a failure"
+                    'stopped 'shutdown '(listener-failed EINVAL 3000 0) '(stopped shutdown))
+   (make-reason-row "nor a tick"
+                    'stopped failed '(tick 12000) (list 'stopped failed))
+   (make-reason-row "nor a close"
+                    'stopped 'shutdown '(connection-closed 0) '(stopped shutdown))))
+
+;; reasons : Limits (Listof Event) -> (Listof (U #f Reason))
+;; The reason the server keeps after each event, in turn, from a listening
+;; server with no refusals, threading the state as a caller does.
+(define (reasons limits events)
+  (let loop ((s (make-server-state 'listening 0 limits #f)) (events events) (acc '()))
+    (if (null? events)
+        (reverse acc)
+        (let-values (((s actions) (server-step s (car events))))
+          (loop s (cdr events) (cons (server-reason s) acc))))))
+
 ;; answers : Limits (Listof Event) -> (Listof (Listof Action))
 ;; The actions each event is answered with, in turn, from a listening server
 ;; with no refusals, threading the state as a caller does.
@@ -211,6 +281,53 @@
     (test-equal "a drain of 0 ms closes what is open at the first tick, at its own instant"
                 '(((close-listener) (log draining 1) (finish-all)) ((force-close-all) (log drain-timeout)))
                 (answers (drained-in 0) '((shutdown-requested 500 1) (tick 500))))
+    ;; --- the reason ---
+    (for-each (lambda (r)
+                (test-equal (reason-row-name r) (reason-row-expected r)
+                            (why-after (reason-row-phase r) (reason-row-reason r) (reason-row-event r))))
+              reason-rows)
+    (test-equal "the reason rows take every event in every phase: no pair is left out"
+                '()
+                (let ((covered (map (lambda (r) (list (reason-row-phase r) (car (reason-row-event r))))
+                                    reason-rows)))
+                  (filter (lambda (pair) (not (member pair covered)))
+                          (apply append (map (lambda (phase) (map (lambda (e) (list phase e)) server-events))
+                                             server-phases)))))
+    (test-equal "a shutdown's drain, to its end: no reason while listening, then shutdown, kept as the server stops"
+                '(#f shutdown shutdown shutdown)
+                (reasons default-limits '((connection-arrived 0) (shutdown-requested 0 2) (connection-closed 1)
+                                          (connection-closed 0))))
+    (test-equal "a failure's drain, a shutdown during it and the deadline: the failure, to the end"
+                (list failed failed failed failed)
+                (reasons default-limits '((listener-failed EMFILE 0 1) (shutdown-requested 500 1) (tick 10000)
+                                          (connection-closed 0))))
+    (test-equal "a shutdown's drain, a failure during it: the shutdown, to the end"
+                '(shutdown shutdown shutdown)
+                (reasons default-limits '((shutdown-requested 0 1) (listener-failed EINVAL 500 1)
+                                          (connection-closed 0))))
+    (test-equal "a state made with four fields has no reason"
+                '(#f #f #f)
+                (map (lambda (phase) (server-reason (make-server-state phase 0 (capped 2) #f)))
+                     server-phases))
+    (test-equal "a reason in none of its shapes, or a listening state with one, is refused"
+                (map (lambda (e) 'assertion-violation) (iota 7))
+                (map (lambda (args) (outcome (lambda () (apply make-server-state args))))
+                     (list (list 'draining 0 (capped 2) 11000 'stopped)
+                           (list 'draining 0 (capped 2) 11000 '(shutdown))
+                           (list 'draining 0 (capped 2) 11000 '(listener-failed))
+                           (list 'draining 0 (capped 2) 11000 '(listener-failed EMFILE extra))
+                           (list 'draining 0 (capped 2) 11000 '(shutdown-requested EMFILE))
+                           (list 'listening 0 (capped 2) #f 'shutdown)
+                           (list 'listening 0 (capped 2) #f failed))))
+    (test-equal "and each of its shapes is taken, where the server has stopped listening"
+                (list 'shutdown failed #f 'shutdown failed)
+                (map (lambda (args) (server-reason (apply make-server-state args)))
+                     (list (list 'draining 0 (capped 2) 11000 'shutdown)
+                           (list 'draining 0 (capped 2) 11000 failed)
+                           (list 'stopped 0 (capped 2) #f #f)
+                           (list 'stopped 0 (capped 2) #f 'shutdown)
+                           (list 'stopped 0 (capped 2) #f failed))))
+
     (test-eq "the step answers with the state it was given, updated" 'same
              (let ((s (make-server-state 'listening 0 (capped 1) #f)))
                (let-values (((s2 actions) (server-step s '(connection-arrived 1))))
