@@ -17,10 +17,14 @@
 ;;; keep-alive connection is closed at once, a request in flight is
 ;;; answered, saying the connection closes, one held past the drain's
 ;;; deadline is closed at it, the drain is logged, and `serve` returns once
-;;; its last connection has closed, so the child exits 0.  It drains even
-;;; when the SIGTERM comes as it logs `listening`.  Once `serve` has
-;;; returned, a SIGINT ends the process at once, and a resume an outside
-;;; wait kept answers #f, raising nothing.
+;;; its last connection has closed, answering `shutdown`, so the child exits
+;;; 0.  It drains even when the SIGTERM comes as it logs `listening`.  On
+;;; Linux, a listening socket the child shuts down for reading fails its
+;;; next accept: the failure is logged, the server drains, and `serve`
+;;; answers `(listener-failed EINVAL)`, so the child exits 1.  Once `serve`
+;;; has returned, a SIGINT ends the process at once, and a resume an outside
+;;; wait kept answers #f, raising nothing.  `run-until-stopped!` answers
+;;; `shutdown` for a server shut down on the suite's own loop.
 ;;;
 ;;; Oracles:
 ;;;   - the documented configuration and handler reading (docs/handlers.md,
@@ -44,7 +48,8 @@
 ;;;   - and its disposability (IX): a process shuts down gracefully when sent
 ;;;     SIGTERM, and SIGINT too.
 (import (rnrs) (srfi :64) (testing)
-        (only (chezscheme) library-exports with-output-to-string putenv getenv statistics sstats-bytes)
+        (only (chezscheme) library-exports with-output-to-string putenv getenv statistics sstats-bytes
+              machine-type)
         (libuv) (uv-testing) (shell-testing) (response-reader)
         (http-server)
         (only (http-server request) make-request make-addresses)
@@ -246,6 +251,26 @@
       (uv-loop-teardown! loop)
       at-stop)))
 
+;; returned-by-a-shutdown : -> Any
+;; A server on a loop of the suite's own, shut down at once with no
+;; connection open, then run as `serve` runs it (run-until-stopped!): what
+;; that run answered.
+(define (returned-by-a-shutdown)
+  (let* ((loop (make-uv-loop))
+         (sh (start-server loop (lambda (r) (make-response 200 #f '() #f)) (env '("CHEZ_HTTP_PORT" . "0"))
+                           (lambda (what details) #f))))
+    (shell-shutdown! sh)
+    (let ((why (run-until-stopped! sh)))
+      (run-until-drained loop cap)
+      (uv-loop-teardown! loop)
+      why)))
+
+;; linux? : Boolean — Chez's machine type names Linux, whose accept fails
+;; on a listening socket shut down for reading; macOS leaves one listening.
+(define linux?
+  (let* ((mt (symbol->string (machine-type))) (n (string-length mt)))
+    (and (>= n 2) (string=? (substring mt (- n 2) n) "le"))))
+
 ;; with-child : (Listof String) (UvLoop (-> String) (-> (U #f List)) UvProcess -> Any) -> Any
 ;; Start tests/serve-child.sps with `args` as a process of its own, with the
 ;; Chez the environment's CHEZ names, or `chez`, its standard output
@@ -411,6 +436,29 @@
                               (list (car r) (cadddr r))))))
         (when cl (client-close! cl))
         (list (list listening answered ended) response (lines-after-listening (text)) (exited))))))
+
+;; broken-by-a-child : -> Datum
+;; Start the child; a client asks it for `/break-listener`, whose handler
+;; shuts the child's listening socket down for reading, reads the answer,
+;; then idles on its keep-alive connection until the drain ends its
+;; stream, and closes.  How the waits ended, the response's status and
+;; body, the lines the child wrote after `listening`, and how it exited.
+(define (broken-by-a-child)
+  (with-child '()
+    (lambda (loop text exited process)
+      (let* ((port (lambda () (listening-port (text))))
+             (listening (run-loop-until loop (lambda () (and (port) #t)) cap))
+             (cl (and (port) (open-client loop (port)
+                                          (b "GET /break-listener HTTP/1.1\r\nHost: h\r\n\r\n") #t)))
+             (answered (if cl (run-loop-until loop (lambda () (pair? (responses-of (client-bytes cl)))) cap)
+                           'no-port))
+             (cut (if cl (run-loop-until loop (lambda () (not (eq? (client-end cl) 'open))) cap) 'no-port))
+             (closed (begin (when cl (client-close! cl)) 'closed))
+             (ended (run-loop-until loop exited cap))
+             (response (and cl (pair? (responses-of (client-bytes cl)))
+                            (let ((r (read-response (client-bytes cl) #f #t)))
+                              (list (car r) (cadddr r))))))
+        (list (list listening answered cut ended) response (lines-after-listening (text)) (exited))))))
 
 ;; lines-after-listening : String -> (Listof String)
 ;; The whole lines of `text` after the first that starts `listening `.
@@ -684,30 +732,41 @@
     (test-equal "serve, sent SIGTERM, drains: the idle client closed at once, the request in flight answered saying it closes, one held closed at the deadline, the drain logged, and serve returns, the process exiting 0"
                 '((satisfied satisfied satisfied satisfied satisfied satisfied satisfied satisfied)
                   (200 "waited" "close") (() eof)
-                  ("handling" "holding" "draining 3" "drain-timeout" "stopped") (0 #f))
+                  ("handling" "holding" "draining 3" "drain-timeout" "stopped" "stopped-by shutdown") (0 #f))
                 (drained-by-a-child 'sigterm))
     (test-equal "and so does serve sent SIGINT"
                 '((satisfied satisfied satisfied satisfied satisfied satisfied satisfied satisfied)
                   (200 "waited" "close") (() eof)
-                  ("handling" "holding" "draining 3" "drain-timeout" "stopped") (0 #f))
+                  ("handling" "holding" "draining 3" "drain-timeout" "stopped" "stopped-by shutdown") (0 #f))
                 (drained-by-a-child 'sigint))
     ;; `serve` watches the signals before it logs `listening`, so a
     ;; supervisor that signals the moment it reads the line finds them
     ;; watched.
     (test-equal "serve, sent SIGTERM as it logs listening, drains, as it does a moment later, the process exiting 0"
-                '(satisfied #t ("draining 0" "stopped") (0 #f))
+                '(satisfied #t ("draining 0" "stopped" "stopped-by shutdown") (0 #f))
                 (signalled-at-listening))
     ;; Once `serve` has returned it watches no signal, and chez-libuv leaves
     ;; SIGINT's default disposition, not Chez's keyboard interrupt, so the
     ;; next one ends the process (docs/handlers.md).
     (test-equal "once serve has returned, a SIGINT ends the process at once"
-                '(satisfied satisfied ("draining 0" "stopped") (0 sigint))
+                '(satisfied satisfied ("draining 0" "stopped" "stopped-by shutdown") (0 sigint))
                 (returned-then-interrupted))
     ;; A resume kept past the stop is refused: the shell closed its inbox as
     ;; it served no more, and the loop's teardown closed the handle.
     (test-equal "a resume an outside wait kept answers #f once serve has returned, raising nothing"
-                '((satisfied satisfied satisfied) (200 "kept") ("draining 1" "stopped" "kept-resume #f") (0 #f))
+                '((satisfied satisfied satisfied) (200 "kept")
+                  ("draining 1" "stopped" "stopped-by shutdown" "kept-resume #f") (0 #f))
                 (kept-after-serve))
+    ;; A supervisor that restarts a process only when it fails, as systemd's
+    ;; Restart=on-failure does, reads the exit status `serve`'s reason gives.
+    (unless linux? (test-skip 1))
+    (test-equal "serve, its listener failing, drains, logged, and returns (listener-failed EINVAL), the process exiting 1 (Linux only: elsewhere a listening socket cannot be made to fail)"
+                '((satisfied satisfied satisfied satisfied) (200 "broken")
+                  ("listener-failed EINVAL" "draining 1" "stopped" "stopped-by (listener-failed EINVAL)") (1 #f))
+                (broken-by-a-child))
+    (test-equal "run as serve runs it, a server shut down answers shutdown"
+                'shutdown
+                (returned-by-a-shutdown))
 
     ;; --- the log ---
     (test-equal "the log writes a line for each thing: what happened, then each detail"
