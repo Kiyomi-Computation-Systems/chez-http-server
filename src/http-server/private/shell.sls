@@ -301,6 +301,7 @@
           shell-watch-signals! shell-call-deferred!
           loop-turn!
           shell-connections shell-server shell-listener shell-timer shell-signals shell-deadlines
+          shell-accept-through! shell-accept-owed?
           shell-scheduler
           shell-waits-timed
           connection? connection-state connection-tcp connection-violations
@@ -365,6 +366,9 @@
   ;; shell-server : Shell -> ServerState — the server's state
   ;; shell-listener : Shell -> (U #f UvTcp)
   ;;   the listener the shell last made, open or closed, or #f if none
+  ;; shell-accept-owed? : Shell -> Boolean
+  ;;   whether an accept of its listener's failed and has not been tried
+  ;;   again to an end: a connection taken, or libuv holding none
   ;; shell-timer : Shell -> (U #f UvTimer)
   ;;   the one timer that ticks its connections' deadlines, running or
   ;;   stopped, from the first deadline armed until the shell has stopped
@@ -384,6 +388,8 @@
             (mutable server)
             (mutable serving?)                  ; counted among its loop's serving shells
             (mutable listener)
+            (mutable accept)                    ; what it accepts through, uv-accept! (shell-accept-through!)
+            (mutable accept-owed?)              ; an accept failed, and libuv may hold its connection
             (mutable signals)                   ; the signal handles it watches through
             (mutable timer) (mutable ticking?)  ; the timer, and whether it runs
             (mutable read-at) (mutable read-ms)       ; the clock's last reading, and when
@@ -401,7 +407,7 @@
               (sh (%make-shell loop handler limits clock log trace (and on-credit? #t) (make-eq-hashtable)
                                (make-wheel (limits-tick-ms limits)) s kept outside (loop-teller loop)
                                (loop-caller loop) (make-server-state 'listening 0 limits #f) #t
-                               #f '() #f #f #f #f #f #f '() '())))
+                               #f uv-accept! #f '() #f #f #f #f #f #f '() '())))
          (vector-set! outside 1 (fx+ (vector-ref outside 1) 1))
          sh))))
 
@@ -671,11 +677,44 @@
 
   ;; accept! : Shell UvTcp -> (U UvTcp #f)
   ;; The connection the listener has taken, or #f, logged as `accept-failed`,
-  ;; if libuv could not open it: libuv has closed its descriptor, and the
-  ;; listener listens on (libuv 1.52.1, src/unix/stream.c's uv_accept).
+  ;; if it could not be opened.  Where libuv's uv_accept failed, libuv has
+  ;; closed the connection's descriptor and listens on (libuv 1.52.1,
+  ;; src/unix/stream.c).  Where the accept failed before uv_accept, as
+  ;; chez-libuv's does when it cannot make the client's handle, libuv still
+  ;; holds the connection, and on Unix polls the listener no more until one
+  ;; is accepted (uv__server_io).  The condition does not say which, so
+  ;; either way the shell owes an accept, and tries again at its next tick
+  ;; (accept-again!), the timer started for it.
   (define (accept! sh listener)
-    (guard (e ((transport-condition? e) (log! sh 'accept-failed (list (errno e))) #f))
-      (uv-accept! listener)))
+    (guard (e ((transport-condition? e)
+               (log! sh 'accept-failed (list (errno e)))
+               (shell-accept-owed?-set! sh #t)
+               (start-ticking! sh)
+               #f))
+      ((shell-accept sh) listener)))
+
+  ;; accept-again! : Shell -> Void
+  ;; Try the accept the shell owes, at a tick.  A connection libuv held is
+  ;; offered to the server as any other, and libuv polls the listener again.
+  ;; EAGAIN is libuv holding none: nothing is owed.  Any other failure is
+  ;; owed still, and tried at the next tick, unlogged: its first was.  An
+  ;; accept is owed only while the listener is open: its close ends the debt
+  ;; (listener-close!).
+  (define (accept-again! sh)
+    (let ((client (guard (e ((transport-condition? e)
+                             (when (eq? (errno e) 'EAGAIN) (shell-accept-owed?-set! sh #f))
+                             #f))
+                    ((shell-accept sh) (shell-listener sh)))))
+      (when client
+        (shell-accept-owed?-set! sh #f)
+        (shell-adopt! sh client))))
+
+  ;; shell-accept-through! : Shell (UvTcp -> UvTcp) -> Void
+  ;; Have the shell accept through `accept`, in place of uv-accept!: a
+  ;; procedure from the listener to the connection it has taken, which
+  ;; raises as uv-accept! does.  A test's way to fail an accept.
+  (define (shell-accept-through! sh accept)
+    (shell-accept-set! sh accept))
 
   ;; shell-shutdown! : Shell -> Void
   ;; Ask the server to shut down: it stops listening, refuses what it is
@@ -810,8 +849,11 @@
         e
         kept))
 
-  ;; listener-close! : Shell -> Void — close the listener, if the shell has one.
+  ;; listener-close! : Shell -> Void
+  ;; Close the listener, if the shell has one.  Its close closes a connection
+  ;; libuv held for it, so the shell owes no accept.
   (define (listener-close! sh)
+    (shell-accept-owed?-set! sh #f)
     (let ((tcp (shell-listener sh)))
       (when tcp (handle-close! sh tcp))))
 
@@ -1768,8 +1810,9 @@
 
   ;; tick! : Shell -> Void
   ;; The timer has fired: advance the wheel to the loop's now, tick each
-  ;; connection whose deadline has passed, earliest first, stop the timer
-  ;; if the wheel is then empty and the server does not drain (THE DRAIN,
+  ;; connection whose deadline has passed, earliest first, try again an
+  ;; accept the shell owes (accept-again!), stop the timer if the wheel is
+  ;; then empty, no accept is owed and the server does not drain (THE DRAIN,
   ;; the header), and tell the server the time.  The wheel has let every
   ;; one of them go, so each is ticked under its own guard, and one that
   ;; raises keeps none of the rest from its tick; its dispatch has closed
@@ -1787,7 +1830,9 @@
       (for-each (lambda (c)
                   (guarded (lambda () (if (connection-taker c) (taker-passed! c) (dispatch! c event)))))
                 (wheel-advance! (shell-wheel sh) now))
+      (when (shell-accept-owed? sh) (guarded (lambda () (accept-again! sh))))
       (when (and (fxzero? (wheel-count (shell-wheel sh)))
+                 (not (shell-accept-owed? sh))
                  (not (eq? (server-phase (shell-server sh)) 'draining)))
         (stop-ticking! sh))
       (guarded (lambda () (server-dispatch! sh event)))
