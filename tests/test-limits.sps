@@ -15,6 +15,9 @@
 ;;; water marks, 262 144 and 65 536 bytes outstanding, are sizes in bytes; a
 ;;; low water above the high water is refused.  The drain timeout is 10 s
 ;;; after a shutdown is asked for, in whole seconds like the other timeouts.
+;;; The listener watch's window is 1 024 turns of the loop, a count; it
+;;; reaches chez-libuv's prepare handle as a C unsigned, whose largest value
+;;; is 4294967295 on every platform the project targets.
 ;;; There is no pipeline cap: CHEZ_HTTP_PIPELINE_CAP is not read, since the
 ;;; server answers one request at a time.  Where the server listens is
 ;;; CHEZ_HTTP_HOST and CHEZ_HTTP_PORT, by default 127.0.0.1 and 8080; a TCP
@@ -56,7 +59,8 @@
         (cons 'require-host? limits-require-host?)
         (cons 'write-high-water limits-write-high-water)
         (cons 'write-low-water limits-write-low-water)
-        (cons 'drain-timeout-ms limits-drain-timeout-ms)))
+        (cons 'drain-timeout-ms limits-drain-timeout-ms)
+        (cons 'listener-watch-turns limits-listener-watch-turns)))
 
 (define all-fields (map cdr named-fields))
 
@@ -106,7 +110,8 @@
         (cons "CHEZ_HTTP_MAX_CONNECTIONS" limits-max-connections)
         (cons "CHEZ_HTTP_BACKLOG" limits-backlog)
         (cons "CHEZ_HTTP_WRITE_HIGH_WATER" limits-write-high-water)
-        (cons "CHEZ_HTTP_WRITE_LOW_WATER" limits-write-low-water)))
+        (cons "CHEZ_HTTP_WRITE_LOW_WATER" limits-write-low-water)
+        (cons "CHEZ_HTTP_LISTENER_WATCH_TURNS" limits-listener-watch-turns)))
 
 (define body-variable (cons "CHEZ_HTTP_MAX_BODY_BYTES" limits-max-body-bytes))
 
@@ -160,6 +165,7 @@
     (test-eqv "write high water 256 KiB outstanding" 262144 (limits-write-high-water default-limits))
     (test-eqv "write low water 64 KiB outstanding" 65536 (limits-write-low-water default-limits))
     (test-eqv "drain 10 s after a shutdown is asked for" 10000 (limits-drain-timeout-ms default-limits))
+    (test-eqv "a listener watch window of 1 024 turns" 1024 (limits-listener-watch-turns default-limits))
 
     ;; --- default-limits is exactly the empty environment (one code path) ---
     ;; Every field, so a default that moves in one place and not the other is
@@ -181,7 +187,7 @@
                   "CHEZ_HTTP_READ_BUFFER_SIZE" "CHEZ_HTTP_MAX_CONNECTIONS"
                   "CHEZ_HTTP_BACKLOG" "CHEZ_HTTP_REQUIRE_HOST"
                   "CHEZ_HTTP_WRITE_HIGH_WATER" "CHEZ_HTTP_WRITE_LOW_WATER"
-                  "CHEZ_HTTP_DRAIN_TIMEOUT")
+                  "CHEZ_HTTP_DRAIN_TIMEOUT" "CHEZ_HTTP_LISTENER_WATCH_TURNS")
                 limits-environment-variables)
 
     ;; --- overrides: timeouts are seconds -> ms; sizes/counts as given ---
@@ -298,6 +304,13 @@
                          (lambda (name) (and (string=? name "CHEZ_HTTP_BACKLOG") value))))))))
       (test-equal "a backlog is at most a C int's largest: 2147483647 is accepted, one more refused"
                   '(2147483647 faulted) (map backlog '("2147483647" "2147483648"))))
+    (let ((window (lambda (value)
+                    (guard (e (#t 'faulted))
+                      (limits-listener-watch-turns
+                       (limits-from-environment
+                        (lambda (name) (and (string=? name "CHEZ_HTTP_LISTENER_WATCH_TURNS") value))))))))
+      (test-equal "a watch window is 1 turn to a C unsigned's largest: 0 refused, 1 and 4294967295 accepted, one more refused"
+                  '(faulted 1 4294967295 faulted) (map window '("0" "1" "4294967295" "4294967296"))))
     (test-equal "no connections, or no backlog, is refused" '(faulted faulted)
                 (map (lambda (variable)
                        (guard (e (#t 'faulted))
@@ -324,7 +337,7 @@
                 (refused-for timeout-variables)
                 (map (lambda (variable) (map (lambda (value) (set-alone variable value)) malformed))
                      timeout-variables))
-    (test-equal "the tick, a size or a count not in ASCII digits alone is refused, naming its variable, for each of the eleven"
+    (test-equal "the tick, a size or a count not in ASCII digits alone is refused, naming its variable, for each of the twelve"
                 (refused-for count-variables)
                 (map (lambda (variable) (map (lambda (value) (set-alone variable value)) malformed))
                      count-variables))
@@ -380,7 +393,7 @@
                   max-header-bytes max-header-count max-header-field-bytes
                   max-header-value-bytes max-target-bytes max-body-bytes
                   read-buffer-size max-connections backlog require-host?
-                  write-high-water write-low-water drain-timeout-ms)
+                  write-high-water write-low-water drain-timeout-ms listener-watch-turns)
                 (map car (filter alone? named-fields)))
     (test-equal "and several at once"
                 '(1 128 #f)

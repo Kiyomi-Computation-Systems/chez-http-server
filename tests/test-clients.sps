@@ -33,8 +33,9 @@
 ;;;     closed short, which curl reports, exiting 18 (its manual's "Partial
 ;;;     file");
 ;;;   - chez-libuv's live handles, and the counters of its dev build: with
-;;;     every client gone, the listener is the one handle left but the timer
-;;;     the shell keeps for its next deadline, and after the shutdown none is;
+;;;     every client gone, the listener and the prepare handle it is watched
+;;;     through are the handles left but the timer the shell keeps for its
+;;;     next deadline, and after the shutdown none is;
 ;;;   - 16 MiB each way: every byte, checked a piece at a time against its
 ;;;     piece's letter; the server's heap, read after two full collections,
 ;;;     the client in a process of its own; and the bytes a connection has
@@ -55,7 +56,8 @@
         (only (http-server limits) default-limits limits-read-buffer-size
               limits-write-high-water limits-write-low-water)
         (only (http-server connection) conn-outstanding-bytes)
-        (only (http-server private shell) shell-connections shell-listener shell-shutdown! shell-timer
+        (only (http-server private shell) shell-connections shell-listener shell-listener-watch shell-shutdown!
+              shell-timer
               shell-run-turns! connection-state)
         (only (http-server private serve) start-server)
         (rename (only (libuv private native) live-counts) (live-counts debug-live-counts))
@@ -824,10 +826,12 @@
                                        (for-all (lambda (h) (not (or (uv-pipe? h) (uv-process? h))))
                                                 (uv-loop-live-handles loop))))
                                 cap))
-      (test-equal "and the listener is the one handle left, beside the timer the shell keeps"
-                  '(#t #t 2)
-                  (let ((live (uv-loop-live-handles loop)) (timer (shell-timer sh)))
+      (test-equal "and the listener and its watch are the handles left, beside the timer the shell keeps"
+                  '(#t #t #t 3)
+                  (let ((live (uv-loop-live-handles loop)) (timer (shell-timer sh))
+                        (watch (shell-listener-watch sh)))
                     (list (and (memq (shell-listener sh) live) #t)
+                          (and watch (memq watch live) #t)
                           (and timer (memq timer live) #t)
                           (length live))))
       (test-equal "the server logged nothing but where it listens, and the sized body that ended short, with its length and the bytes given"
