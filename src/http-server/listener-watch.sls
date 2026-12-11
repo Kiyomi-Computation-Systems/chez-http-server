@@ -28,8 +28,8 @@
 ;;; A STALLED LISTENER IS ASKED ONCE MORE, by an accept of the shell's own,
 ;;; whose answer decides (listener-watch-accepted!).  It took a connection,
 ;;; or none waits after all: the listener listens.  The process is out of
-;;; descriptors: libuv sheds what waits by itself, taking no connection, so
-;;; the listener listens.  The call was interrupted: it is asked again at
+;;; descriptors: libuv accepts and closes what waits through a descriptor it
+;;; keeps spare, handing no connection over, so the listener listens.  The call was interrupted: it is asked again at
 ;;; the next window.  Any other errno is why libuv's accepts fail, and the
 ;;; listener has `failed`.
 (library (http-server listener-watch)

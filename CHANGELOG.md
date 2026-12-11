@@ -22,7 +22,8 @@ All notable changes to chez-http-server are recorded here. The format follows
   pass with none accepted, the server tries one accept itself, and an
   error is logged as `listener-failed` and drains the server, as it
   already did on Windows. Running out of file descriptors is not a
-  failure: libuv sheds load by itself. An idle server is not woken.
+  failure: libuv closes what waits while it holds its spare descriptor.
+  An idle server is not woken.
 
 ### Added
 

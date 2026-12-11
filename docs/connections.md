@@ -120,6 +120,8 @@ failure and whatever supervises it can start it again
 On Linux and macOS libuv does not report a listener that stops accepting,
 so the server watches for it: if a connection waits on the listener while
 `CHEZ_HTTP_LISTENER_WATCH_TURNS` turns of the loop pass twice with none
-accepted, the server tries one accept itself, and an error is the failure.
-An idle server is not woken for this. If that accept takes a connection
-after all, it is closed, and logged as `listener-probe-accepted`.
+accepted, the server tries one accept itself. An error is the failure,
+unless it only says that nothing waits, that the call was interrupted, or
+that the process is out of file descriptors. An idle server is not woken
+for this. If that accept takes a connection after all, it is closed, and
+logged as `listener-probe-accepted`.

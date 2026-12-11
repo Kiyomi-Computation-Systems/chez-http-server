@@ -71,5 +71,11 @@ Plan: none; the issue is the design
 - **Not run:** macOS and Windows. macOS shares libuv's Unix source, but `shutdown(2)`
   on a listener there answers ENOTCONN and leaves it listening, so the end-to-end check
   is Linux's alone.
-- **Not checked through a running server:** the shell's accept taking a connection, and
-  an arrival clearing a window. The pure library and the probe's suite hold both.
+- **Not checked through a running server:** the shell's accept taking a connection in
+  code that is right. `tests/test-listener-watch-shell.sps` holds a healthy listener to
+  none taken, the window to the limits', and an arrival to clearing the suspicion.
+- **Open, from the review:** an accept error that belongs to one connection (ENETDOWN,
+  EPROTO, EPERM from a firewall and the like, which accept(2) says to treat as EAGAIN)
+  is `failed` here if it meets the shell's own accept on a stalled listener; and a
+  listener libuv has stopped polling is answered `accepted` at every stall, never
+  `failed`.
