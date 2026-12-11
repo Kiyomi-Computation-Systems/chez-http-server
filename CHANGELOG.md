@@ -6,6 +6,16 @@ All notable changes to chez-http-server are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **An accept that fails no longer leaves the listener unwatched.** If the
+  server could not make a connection's handle, logged as `accept-failed
+  ENOMEM`, libuv on Linux and macOS kept that connection and stopped
+  watching the listener: the server accepted nothing more, and said
+  nothing. The server now tries the accept again at each tick, 250 ms by
+  default, until the connection is taken and served. The failure is
+  logged once.
+
 ## [0.12.0] - 2026-11-22
 
 The fourteenth release. A handler can wait for work done on another thread
