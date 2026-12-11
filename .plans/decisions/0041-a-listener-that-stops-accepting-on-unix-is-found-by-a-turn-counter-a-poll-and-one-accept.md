@@ -81,5 +81,10 @@ Plan: none; the issue is the design
 - **Not checked through a running server:** the shell's accept taking a connection in
   code that is right. `tests/test-listener-watch-shell.sps` holds a healthy listener to
   none taken, the window to the limits', and an arrival to clearing the suspicion.
-- **Open, from the review:** a listener libuv has stopped polling is answered
-  `accepted` at every stall, never `failed`.
+- **Not this decision's, filed as #265:** a `uv-accept!` that fails before `uv_accept`
+  (chez-libuv could not make the client's handle, ENOMEM) leaves libuv holding the
+  connection and polling the listener no more. The loop does not spin, so an idle
+  server is never asked; with other traffic the watch takes a waiting connection at
+  every stall, `accepted`, and never answers `failed`. Older than this decision.
+- **A limit kept:** a dead listener in a process at its descriptor limit answers EMFILE
+  to the shell's accept, `listening`, until a descriptor frees.
