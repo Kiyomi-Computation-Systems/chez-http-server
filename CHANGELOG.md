@@ -15,6 +15,31 @@ All notable changes to chez-http-server are recorded here. The format follows
   nothing. The server now tries the accept again at each tick, 250 ms by
   default, until the connection is taken and served. The failure is
   logged once.
+- **A listener that stops accepting on Linux or macOS is noticed.** libuv
+  drops a failed accept there without a word, so the loop spun at full
+  CPU, logged nothing and never drained. The server now watches its
+  listener: when a connection waits on it while two windows of loop turns
+  pass with none accepted, the server tries one accept itself, and an
+  error is logged as `listener-failed` and drains the server, as it
+  already did on Windows. Running out of file descriptors is not a
+  failure: libuv sheds load by itself. An idle server is not woken.
+
+### Added
+
+- **`serve` returns why the server stopped:** `'shutdown` for `SIGTERM` or
+  `SIGINT`, or `(listener-failed errno)` for a listener that failed. A
+  program that ends with `(exit (if (eq? (serve handler) 'shutdown) 0 1))`
+  is restarted by a supervisor that restarts on failure, such as systemd's
+  `Restart=on-failure`. One that ignores the value behaves as before.
+- **`CHEZ_HTTP_LISTENER_WATCH_TURNS`**, by default 1024: the loop turns
+  with no new connection before the listener is checked. In code it is
+  the limits' `listener-watch-turns`, read with
+  `limits-listener-watch-turns`.
+
+### Changed
+
+- **`make-limits` takes twenty fields**, `listener-watch-turns` last.
+  `limits-with` and `limits-from-environment` need no change.
 
 ### Changed
 

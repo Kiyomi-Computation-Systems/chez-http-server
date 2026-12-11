@@ -20,6 +20,14 @@ and `serve` returning it, the child exiting by it; the Linux check fails, as abo
 lands with the fix that makes a dead listener visible on Unix (its own issue), and this
 record is revisited then.
 
+**Resumed, 2026-12-10** (the owner: "We'll do 263"). Decision 0041 makes a dead
+listener visible on Unix, so item 4's Linux check passes: the child logs
+`listener-failed EINVAL`, drains, writes `stopped-by (listener-failed EINVAL)` and exits
+1. The Context's last bullet was wrong: libuv hands no accept error to the callback on
+Unix; the shell's own accept learns it. Item 5 is void: 0.12.0 was released without
+this. Item 3's docs are written: `docs/deploying.md`, `docs/connections.md` and
+`docs/reference.md`.
+
 ## Context
 
 - **`serve` returns nothing that tells the two stops apart.** Read on main at 65e75e7:

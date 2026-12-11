@@ -51,6 +51,7 @@ says where it listens, with the port it got: `listening 127.0.0.1 8080`.
 | `CHEZ_HTTP_REQUIRE_HOST` | true | HTTP/1.1 requests must send `Host` |
 | `CHEZ_HTTP_WRITE_HIGH_WATER` | 262144 | bytes unsent before a stream waits |
 | `CHEZ_HTTP_WRITE_LOW_WATER` | 65536 | bytes unsent when it goes on again |
+| `CHEZ_HTTP_LISTENER_WATCH_TURNS` | 1024 | loop turns with no new connection before the listener is checked |
 
 These are nginx-style bounded defaults: every wait and every buffer has an
 end.
