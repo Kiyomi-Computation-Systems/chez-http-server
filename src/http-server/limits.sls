@@ -29,7 +29,7 @@
 ;;; listener watch's window is 1 024 turns of the loop: how many pass with no
 ;;; connection arriving before the listener is asked whether one waits on
 ;;; it, which is how a listener that has stopped accepting is found.  It
-;;; reaches libuv's prepare handle as a C unsigned, so it is 1 to
+;;; reaches chez-libuv's prepare handle as a C unsigned, so it is 1 to
 ;;; 4294967295.  There is
 ;;; no pipeline cap: the server answers one request at a time by design.
 ;;; Durations are stored in milliseconds; sizes and buffers in bytes.

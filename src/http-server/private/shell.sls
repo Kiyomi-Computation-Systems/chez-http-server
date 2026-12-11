@@ -684,8 +684,9 @@
                                  (when w (listener-watch-arrived! (vector-ref w 1))))
                                (let ((client (accept! sh tcp)))
                                  (when client (shell-adopt! sh client)))))))
-          (listener-watch! sh tcp)
-          (uv-tcp-getsockname-port tcp)))))
+          (let ((port (uv-tcp-getsockname-port tcp)))
+            (listener-watch! sh tcp)     ; last: nothing after it can raise and leave it behind
+            port)))))
 
   (define (shell-listener-watch sh)
     (let ((w (shell-watch sh))) (and w (vector-ref w 0))))
@@ -701,7 +702,7 @@
   ;; the raise goes on.
   (define (listener-watch! sh tcp)
     (when (listener-probe-supported?)
-      (let ((prepare (make-uv-prepare (shell-loop sh))) (fd (uv-fileno tcp)))
+      (let* ((fd (uv-fileno tcp)) (prepare (make-uv-prepare (shell-loop sh))))
         (closing-on-raise sh prepare
           (lambda ()
             (uv-prepare-start! prepare (lambda (p) (listener-window! sh))
