@@ -10,15 +10,22 @@
 ;;;   - a probe that finds it not ready, or an arrival, clears the suspicion;
 ;;;   - what an accept on a stalled listener answers decides: a connection,
 ;;;     or an errno that means none waits or the descriptors have run out,
-;;;     and it listens; an interrupted call, and it is asked again; any other
-;;;     errno, and it has failed;
+;;;     and it listens; an interrupted call, and it is asked again, however
+;;;     often; an errno that belongs to the one connection accepted, and it
+;;;     is asked again once, having failed if the next stall's accept answers
+;;;     such an errno too, with no arrival and no probe finding it not ready
+;;;     between; any other errno, and it has failed;
 ;;;   - a probe's answer that is no boolean, and an accept's that is no
 ;;;     symbol, is refused.
 ;;;
 ;;; Oracles: the order of windows, arrivals, probes and accepts each check
 ;;; writes out; accept(2)'s errors in POSIX.1-2017, and libuv 1.52.1's
 ;;; uv__server_io (src/unix/stream.c), which sheds what waits itself on
-;;; EMFILE and ENFILE and so has not stalled.
+;;; EMFILE and ENFILE and so has not stalled; and Linux's accept(2), which
+;;; passes on a new connection's pending network errors, ENETDOWN, EPROTO,
+;;; ENOPROTOOPT, EHOSTDOWN, ENONET, EHOSTUNREACH, EOPNOTSUPP and ENETUNREACH,
+;;; to be treated as EAGAIN, and answers EPERM where a firewall forbids the
+;;; connection.  libuv names EOPNOTSUPP ENOTSUP where the two are one number.
 (import (rnrs) (srfi :64) (testing) (http-server listener-watch))
 
 ;; A step: 'window, 'arrived, '(probed Boolean) or '(accepted Symbol).
@@ -44,6 +51,11 @@
 ;; suspicion was kept.
 (define (after-stall answer)
   (cddr (run (list '(probed #t) '(probed #t) (list 'accepted answer) '(probed #t)))))
+
+;; The errnos that belong to the one connection accepted, as libuv names
+;; them, and EOPNOTSUPP's own name too.
+(define connection-errnos
+  '(ENETDOWN EPROTO ENOPROTOOPT EHOSTDOWN ENONET EHOSTUNREACH ENOTSUP EOPNOTSUPP ENETUNREACH EPERM))
 
 ;; outcome : (-> Any) -> Symbol — 'assertion-violation if `thunk` raises one.
 (define (outcome thunk)
@@ -92,10 +104,45 @@
                 (map after-stall '(EAGAIN EWOULDBLOCK ECONNABORTED)))
     (test-equal "an interrupted accept, EINTR, is asked again: suspect, and stalled at the next ready probe"
                 '(suspect stalled) (after-stall 'EINTR))
-    (test-equal "any other errno has failed: EINVAL, EBADF, ENOTSOCK, ENOBUFS, ENOMEM, EPERM, and one unknown"
-                '(failed failed failed failed failed failed failed)
+    (test-equal "interrupted three stalls in a row, it is still only asked again"
+                '(suspect stalled suspect stalled suspect stalled suspect)
+                (run '((probed #t) (probed #t) (accepted EINTR) (probed #t) (accepted EINTR)
+                       (probed #t) (accepted EINTR))))
+    (test-equal "an errno of the one connection accepted is asked again: suspect, and stalled at the next ready probe"
+                (map (lambda (answer) '(suspect stalled)) connection-errnos)
+                (map after-stall connection-errnos))
+    (test-equal "the next stall's accept answering one too, the same or another, has failed"
+                '((suspect failed) (suspect failed))
+                (map (lambda (second)
+                       (let ((answers (run (list '(probed #t) '(probed #t) '(accepted EPERM)
+                                                 '(probed #t) (list 'accepted second)))))
+                         (list (caddr answers) (car (cddddr answers)))))
+                     '(EPERM EPROTO)))
+    (test-equal "an interrupted accept between the two does not part them"
+                '(suspect suspect failed)
+                (cddr (run '((probed #t) (probed #t) (accepted EPERM) (accepted EINTR) (accepted EPROTO)))))
+    (test-equal "an arrival between the two does: the second is asked again"
+                '(suspect suspect)
+                (let ((answers (run '((probed #t) (probed #t) (accepted EPERM) arrived
+                                      (probed #t) (probed #t) (accepted EPERM)))))
+                  (list (caddr answers) (list-ref answers 6))))
+    (test-equal "so does a probe that finds it not ready"
+                '(suspect suspect)
+                (let ((answers (run '((probed #t) (probed #t) (accepted EPERM) (probed #f)
+                                      (probed #t) (probed #t) (accepted EPERM)))))
+                  (list (caddr answers) (list-ref answers 6))))
+    (test-equal "and an accept that took a connection, or found none waiting"
+                '((suspect suspect) (suspect suspect))
+                (map (lambda (between)
+                       (let ((answers (run (list '(probed #t) '(probed #t) '(accepted EPERM)
+                                                 (list 'accepted between)
+                                                 '(probed #t) '(probed #t) '(accepted EPERM)))))
+                         (list (caddr answers) (list-ref answers 6))))
+                     '(accepted EAGAIN)))
+    (test-equal "any other errno has failed: EINVAL, EBADF, ENOTSOCK, ENOBUFS, ENOMEM, and one unknown"
+                '(failed failed failed failed failed failed)
                 (map (lambda (answer) (car (after-stall answer)))
-                     '(EINVAL EBADF ENOTSOCK ENOBUFS ENOMEM EPERM UNKNOWN)))
+                     '(EINVAL EBADF ENOTSOCK ENOBUFS ENOMEM UNKNOWN)))
     (test-equal "a probe's answer that is no boolean is refused"
                 '(assertion-violation assertion-violation)
                 (map (lambda (ready) (outcome (lambda () (listener-watch-probed! (make-listener-watch) ready))))

@@ -52,6 +52,13 @@ Plan: none; the issue is the design
      at the descriptor limit would otherwise read as a dead listener;
    - EAGAIN, EWOULDBLOCK and ECONNABORTED mean nothing waits after all;
    - EINTR is asked again at the next window;
+   - an errno that belongs to the one connection accepted (Linux's accept(2):
+     ENETDOWN, EPROTO, ENOPROTOOPT, EHOSTDOWN, ENONET, EHOSTUNREACH, EOPNOTSUPP,
+     ENETUNREACH, and EPERM) is asked again once, and is the failure if the next
+     stall's accept answers one too with nothing clearing the suspicion between (the
+     owner, 2026-12-10: "Take 1", the review's first open finding; the second answer
+     failing is this record's, so that a firewall refusing every connection does not
+     spin for ever);
    - a connection it takes is closed, logged as `listener-probe-accepted`.
 5. **The system calls live in `(http-server private listener-probe)`:** `poll`,
    `accept`, `close`, Chez's errno and `uv_err_name`, bound at the first call. Windows
@@ -74,8 +81,5 @@ Plan: none; the issue is the design
 - **Not checked through a running server:** the shell's accept taking a connection in
   code that is right. `tests/test-listener-watch-shell.sps` holds a healthy listener to
   none taken, the window to the limits', and an arrival to clearing the suspicion.
-- **Open, from the review:** an accept error that belongs to one connection (ENETDOWN,
-  EPROTO, EPERM from a firewall and the like, which accept(2) says to treat as EAGAIN)
-  is `failed` here if it meets the shell's own accept on a stalled listener; and a
-  listener libuv has stopped polling is answered `accepted` at every stall, never
-  `failed`.
+- **Open, from the review:** a listener libuv has stopped polling is answered
+  `accepted` at every stall, never `failed`.
