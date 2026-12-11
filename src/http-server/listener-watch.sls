@@ -29,9 +29,17 @@
 ;;; whose answer decides (listener-watch-accepted!).  It took a connection,
 ;;; or none waits after all: the listener listens.  The process is out of
 ;;; descriptors: libuv accepts and closes what waits through a descriptor it
-;;; keeps spare, handing no connection over, so the listener listens.  The call was interrupted: it is asked again at
-;;; the next window.  Any other errno is why libuv's accepts fail, and the
-;;; listener has `failed`.
+;;; keeps spare, handing no connection over, so the listener listens.  The
+;;; call was interrupted: it is asked again at the next window, however
+;;; often.  The errno belongs to the one connection accepted, a network
+;;; error pending on it or a firewall's refusal (Linux's accept(2):
+;;; ENETDOWN, EPROTO, ENOPROTOOPT, EHOSTDOWN, ENONET, EHOSTUNREACH,
+;;; EOPNOTSUPP, which libuv names ENOTSUP, ENETUNREACH, and EPERM): libuv
+;;; drops that accept too, so a listener that listens can stall on it, and
+;;; it is asked again, once.  If the next stall's accept answers such an
+;;; errno too, with no arrival and no probe finding it not ready between,
+;;; no connection gets through, and it has `failed`.  Any other errno is why
+;;; libuv's accepts fail, and the listener has `failed`.
 (library (http-server listener-watch)
   (export listener-watch-verdicts
           make-listener-watch listener-watch?
@@ -48,15 +56,22 @@
   ;; listener-watch? : Any -> Boolean
   (define-record-type (listener-watch make-listener-watch listener-watch?)
     (fields (mutable arrived? watch-arrived? watch-arrived?-set!)   ; in the window under way
-            (mutable suspect? watch-suspect? watch-suspect?-set!))
-    (protocol (lambda (new) (lambda () (new #f #f)))))
+            (mutable suspect? watch-suspect? watch-suspect?-set!)
+            (mutable retried? watch-retried? watch-retried?-set!))  ; asked again for a connection's errno
+    (protocol (lambda (new) (lambda () (new #f #f #f)))))
+
+  ;; cleared! : ListenerWatch -> Void — it listens: not suspect, and owed no
+  ;; second answer.
+  (define (cleared! w)
+    (watch-suspect?-set! w #f)
+    (watch-retried?-set! w #f))
 
   ;; listener-watch-arrived! : ListenerWatch -> Void
   ;; The listener has handed over a connection: its window asks for no
   ;; probe, and the listener is not suspect.
   (define (listener-watch-arrived! w)
     (watch-arrived?-set! w #t)
-    (watch-suspect?-set! w #f))
+    (cleared! w))
 
   ;; listener-watch-window! : ListenerWatch -> Boolean
   ;; A window of the loop's turns has passed, and the next begins: #t if no
@@ -72,21 +87,24 @@
   (define (listener-watch-probed! w ready?)
     (unless (boolean? ready?)
       (assertion-violation 'listener-watch-probed! "not a probe's answer" ready?))
-    (cond ((not ready?) (watch-suspect?-set! w #f) 'listening)
+    (cond ((not ready?) (cleared! w) 'listening)
           ((watch-suspect? w) 'stalled)
           (else (watch-suspect?-set! w #t) 'suspect)))
 
   ;; listener-watch-accepted! : ListenerWatch Symbol -> (U 'listening 'suspect 'failed)
   ;; An accept on a stalled listener answered `answer`, `accepted` or its
   ;; errno's name (anything but a symbol is an assertion violation):
-  ;; `listening`, the suspicion cleared; `suspect`, to be asked again; or
-  ;; `failed` (A STALLED LISTENER IS ASKED ONCE MORE).
+  ;; `listening`, the suspicion cleared; `suspect`, to be asked again at the
+  ;; next stall; or `failed` (A STALLED LISTENER IS ASKED ONCE MORE).
   (define (listener-watch-accepted! w answer)
     (unless (symbol? answer)
       (assertion-violation 'listener-watch-accepted! "not an accept's answer" answer))
     (case answer
       ((accepted EMFILE ENFILE EAGAIN EWOULDBLOCK ECONNABORTED)
-       (watch-suspect?-set! w #f)
+       (cleared! w)
        'listening)
       ((EINTR) 'suspect)
+      ((ENETDOWN EPROTO ENOPROTOOPT EHOSTDOWN ENONET EHOSTUNREACH ENOTSUP EOPNOTSUPP ENETUNREACH EPERM)
+       (cond ((watch-retried? w) 'failed)
+             (else (watch-retried?-set! w #t) 'suspect)))
       (else 'failed))))

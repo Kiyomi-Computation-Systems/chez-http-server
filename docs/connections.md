@@ -122,6 +122,8 @@ so the server watches for it: if a connection waits on the listener while
 `CHEZ_HTTP_LISTENER_WATCH_TURNS` turns of the loop pass twice with none
 accepted, the server tries one accept itself. An error is the failure,
 unless it only says that nothing waits, that the call was interrupted, or
-that the process is out of file descriptors. An idle server is not woken
+that the process is out of file descriptors. An error that belongs to that
+one connection, such as a firewall's refusal, is a failure only the second
+time in a row. An idle server is not woken
 for this. If that accept takes a connection after all, it is closed, and
 logged as `listener-probe-accepted`.
