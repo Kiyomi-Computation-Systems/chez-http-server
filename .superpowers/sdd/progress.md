@@ -120,3 +120,15 @@ NEXT: `akku publish` 0.12.0 from a fresh clone at the tag, with akku 1.2.0 and t
 - **Will conflict with `fix/listener-spin`** in `shell.sls`'s `accept!`, whose comment that branch rewrote, in `listener-close!`, in CHANGELOG.md and here; whichever merges second resolves it by hand.
 
 NEXT: the PR's CI, then the closing ritual when the owner asks. Not run: macOS, Windows.
+
+MERGED to main on 2026-12-12, on the owner's "Do ritual on 266": **#266, an accept that fails is tried again at each tick** (the entry above), closing #265.
+- **CI.** The PR's head, 6ab87df, passed both jobs, 48805406888, read with the PR mergeable and clean: the linux job's log shows `accept-retry` run, `ALL SUITES PASSED`, a GET 5,158 B. Main's run on the squash, 49001835579 (81525ce), passed both jobs: `ALL SUITES PASSED`, a GET 5,143 B. Each linux log has 62 `expected passes` lines summing 2,731, which is `make test`'s 60 suites and 2,638 here plus site-unit's 76 and site-render-unit's 17, by the sum and not by reading the steps.
+- **The merge.** 6ab87df squashed as 81525ce with the head's SHA given to the merge; its tree is the tested head's, 5bd0d35. Main caught up in the worktree, since the main checkout holds `fix/listener-spin` and its uncommitted pin; `fix/accept-retry` deleted on the remote, then locally.
+- **Reflection.**
+  1. **A review's side finding can be the older bug.** The read-only review of #263's fix asked what the watch does when libuv has stopped polling. Following it into `uv__server_io` and `uv-accept!` showed a dead listener that predates the watch and that the watch cannot see when idle. It got its own issue and a fix in the accept path, not a patch on the watch.
+  2. **When a fault cannot be provoked, inject at the call that fails, and let the real library make the state.** No allocation here can be made to fail. A procedure that raises in place of `uv-accept!`, without calling it, leaves libuv holding the connection for real, so the test failed on main for the reason the bug exists.
+  3. **A survivor can be code to delete.** The one mutant that lived was a guard for a listener no longer open, unreachable once the close ends the debt. Removing it left nothing untested.
+  4. **A mutation script must say when its edit did not apply.** On #263's branch eight "survivors" were the unmutated file run again. The scripts since fail loudly on an edit that matches nothing.
+- **Open:** no PR is open. `fix/listener-spin` (#263, #262) is local and unpushed, its pin waiting for chez-libuv 0.12.0 on the Akku index; it now needs a rebase onto 81525ce, with conflicts in `accept!`, `listener-close!`, CHANGELOG.md and this file. The #265 fix is under `[Unreleased]`.
+
+NEXT: rebase `fix/listener-spin` onto main; `akku lock` once chez-libuv 0.12.0 is listed, then its pin commit and PR, when the owner asks. The rest is carried from the entries above.
