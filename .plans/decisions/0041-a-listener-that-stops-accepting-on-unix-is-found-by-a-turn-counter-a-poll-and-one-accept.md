@@ -85,6 +85,8 @@ Plan: none; the issue is the design
   (chez-libuv could not make the client's handle, ENOMEM) leaves libuv holding the
   connection and polling the listener no more. The loop does not spin, so an idle
   server is never asked; with other traffic the watch takes a waiting connection at
-  every stall, `accepted`, and never answers `failed`. Older than this decision.
+  every stall, `accepted`, and never answers `failed`. Older than this decision, and
+  fixed apart from it (decision 0042, #266): the shell tries a failed accept again at
+  each tick, so libuv's hold ends within one.
 - **A limit kept:** a dead listener in a process at its descriptor limit answers EMFILE
   to the shell's accept, `listening`, until a descriptor frees.
