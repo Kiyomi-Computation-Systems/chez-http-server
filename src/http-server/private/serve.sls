@@ -46,7 +46,7 @@
           (only (chezscheme) getenv display-condition print-record parameterize)
           (libuv)
           (only (http-server limits) limits-from-environment address-from-environment)
-          (only (http-server server) server-phase)
+          (only (http-server server) server-phase server-reason)
           (only (http-server private shell)
                 make-shell shell-listen! shell-turn! shell-run-turns! shell-watch-signals! shell-call-deferred!
                 shell-server wall-clock))
@@ -61,12 +61,16 @@
   (define-condition-type &http-server-config-error &http-server-error
     make-http-server-config-error http-server-config-error?)
 
-  ;; serve : (Request -> (U Answer Switch)) [(String -> (U String #f))] -> Void
+  ;; serve : (Request -> (U Answer Switch)) [(String -> (U String #f))]
+  ;;         -> (U 'shutdown (List 'listener-failed Errno))
   ;; Answer as (http-server awaiting) defines it, Switch as (http-server switch).
   ;; Serve `handler` where the environment says, logging on standard output,
   ;; until the server stops: it drains once the process is sent SIGTERM or
   ;; SIGINT, or its listener fails, and `serve` returns when the drain ends,
-  ;; whatever waits are still armed: the loop's teardown closes their timers
+  ;; answering why: `shutdown` for a signal, or `(listener-failed errno)`,
+  ;; the errno as its log line names it, so that a program can end with a
+  ;; failure a supervisor restarts it for.  It returns whatever waits are
+  ;; still armed: the loop's teardown closes their timers
   ;; and cancels the lookups not yet begun, but one already running holds it
   ;; until the lookup answers.  A taker's calls deferred to a turn are made
   ;; before it returns (run-until-stopped!).
@@ -83,14 +87,16 @@
         (lambda (loop)
           (run-until-stopped! (start-server loop handler lookup log-line shell-watch-signals!)))))))
 
-  ;; run-until-stopped! : Shell -> Void
+  ;; run-until-stopped! : Shell -> (U 'shutdown (List 'listener-failed Errno))
   ;; Turn the shell's loop until its server stops, then make the taker's
-  ;; calls still deferred to a turn (shell-call-deferred!): `serve`'s run, on
-  ;; a loop its caller owns.  So the `done` of a taker's write refused as the
-  ;; server stops is told before the run returns.
+  ;; calls still deferred to a turn (shell-call-deferred!), and answer why it
+  ;; stopped (server-reason): `serve`'s run, on a loop its caller owns.  So
+  ;; the `done` of a taker's write refused as the server stops is told
+  ;; before the run returns.
   (define (run-until-stopped! sh)
     (shell-run-turns! sh (lambda () (not (eq? (server-phase (shell-server sh)) 'stopped))))
-    (shell-call-deferred! sh))
+    (shell-call-deferred! sh)
+    (server-reason (shell-server sh)))
 
   ;; start-server : UvLoop (Request -> Response) (String -> (U String #f))
   ;;                (Symbol (Listof Any) -> Any) [(Shell -> Any)] -> Shell

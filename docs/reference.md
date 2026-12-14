@@ -23,14 +23,18 @@ Answer   = (U Response BodyReader Awaiting)
 ### serve
 
 ```text
-serve : (Request -> (U Answer Switch)) [(String -> (U String #f))] -> Void
+serve : (Request -> (U Answer Switch)) [(String -> (U String #f))]
+        -> (U 'shutdown (List 'listener-failed Symbol))
 ```
 
-Starts the server with this handler and runs until it is sent `SIGTERM` or
-`SIGINT` and has drained. The optional second argument looks up settings in
-place of the process's environment. Raises `&http-server-config-error` for a
-malformed setting. See [Handlers](handlers.md) and
-[Configuration](configuration.md).
+Starts the server with this handler and runs until it has drained. It
+returns why it stopped: `'shutdown` after `SIGTERM` or `SIGINT`, or
+`(listener-failed errno)` if its listener failed, the errno as the log
+names it, such as `EINVAL`. The optional second argument looks up settings
+in place of the process's environment. Raises `&http-server-config-error`
+for a malformed setting. See [Handlers](handlers.md),
+[Configuration](configuration.md) and, for exiting by the value,
+[Deploying](deploying.md).
 
 ### &http-server-error, http-server-error?
 

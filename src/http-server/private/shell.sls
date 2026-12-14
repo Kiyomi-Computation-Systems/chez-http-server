@@ -300,7 +300,8 @@
           shell-run-turns!
           shell-watch-signals! shell-call-deferred!
           loop-turn!
-          shell-connections shell-server shell-listener shell-timer shell-signals shell-deadlines
+          shell-connections shell-server shell-listener shell-listener-watch shell-timer shell-signals
+          shell-deadlines
           shell-accept-through! shell-accept-owed?
           shell-scheduler
           shell-waits-timed
@@ -320,8 +321,11 @@
           (only (http-server body) body-reader-on-piece body-reader-on-end body-reader-whole?)
           (only (http-server awaiting) awaiting? awaiting-thunk client-closed? body-failed?)
           (only (http-server limits)
-                limits-read-buffer-size limits-backlog limits-tick-ms limits-deadline-ms)
+                limits-read-buffer-size limits-backlog limits-tick-ms limits-deadline-ms
+                limits-listener-watch-turns)
           (http-server wheel)
+          (http-server listener-watch)
+          (http-server private listener-probe)
           (only (http-server private scheduler)
                 make-scheduler scheduler-turn! scheduler-turn-abandoned! scheduler-call! scheduler-spawn!
                 scheduler-phase scheduler-feed-begin! scheduler-feed-end! scheduler-waits)
@@ -369,6 +373,9 @@
   ;; shell-accept-owed? : Shell -> Boolean
   ;;   whether an accept of its listener's failed and has not been tried
   ;;   again to an end: a connection taken, or libuv holding none
+  ;; shell-listener-watch : Shell -> (U #f UvPrepare)
+  ;;   the prepare handle its listener is watched through, while it listens
+  ;;   where the socket can be asked; #f before, after, and elsewhere
   ;; shell-timer : Shell -> (U #f UvTimer)
   ;;   the one timer that ticks its connections' deadlines, running or
   ;;   stopped, from the first deadline armed until the shell has stopped
@@ -390,6 +397,7 @@
             (mutable listener)
             (mutable accept)                    ; what it accepts through, uv-accept! (shell-accept-through!)
             (mutable accept-owed?)              ; an accept failed, and libuv may hold its connection
+            (mutable watch)                     ; its listener's watch (listener-watch!), or #f
             (mutable signals)                   ; the signal handles it watches through
             (mutable timer) (mutable ticking?)  ; the timer, and whether it runs
             (mutable read-at) (mutable read-ms)       ; the clock's last reading, and when
@@ -407,7 +415,7 @@
               (sh (%make-shell loop handler limits clock log trace (and on-credit? #t) (make-eq-hashtable)
                                (make-wheel (limits-tick-ms limits)) s kept outside (loop-teller loop)
                                (loop-caller loop) (make-server-state 'listening 0 limits #f) #t
-                               #f uv-accept! #f '() #f #f #f #f #f #f '() '())))
+                               #f uv-accept! #f #f '() #f #f #f #f #f #f '() '())))
          (vector-set! outside 1 (fx+ (vector-ref outside 1) 1))
          sh))))
 
@@ -655,7 +663,8 @@
   ;; stopped (libuv 1.52.1 reports one only on Windows, src/win/tcp.c): the
   ;; server is told, `listener-failed`, and shuts down.  On Unix libuv drops a
   ;; failed accept itself, and when descriptors run out it sheds load by
-  ;; accepting and closing whatever waits (src/unix/stream.c).
+  ;; accepting and closing whatever waits (src/unix/stream.c), so there the
+  ;; shell watches the listener itself (listener-watch!).
   (define (shell-listen! sh host port)
     (unless (eq? (server-phase (shell-server sh)) 'listening)
       (assertion-violation 'shell-listen! "the server has stopped listening" sh))
@@ -669,11 +678,56 @@
           (uv-tcp-bind! tcp host port)
           (uv-listen! tcp (limits-backlog (shell-limits sh))
                       (lambda (err)
-                        (if err
-                            (stopping! sh (list 'listener-failed (errno err)))
-                            (let ((client (accept! sh tcp)))
-                              (when client (shell-adopt! sh client))))))
-          (uv-tcp-getsockname-port tcp)))))
+                        (cond (err (stopping! sh (list 'listener-failed (errno err))))
+                              (else
+                               (let ((w (shell-watch sh)))
+                                 (when w (listener-watch-arrived! (vector-ref w 1))))
+                               (let ((client (accept! sh tcp)))
+                                 (when client (shell-adopt! sh client)))))))
+          (let ((port (uv-tcp-getsockname-port tcp)))
+            (listener-watch! sh tcp)     ; last: nothing after it can raise and leave it behind
+            port)))))
+
+  (define (shell-listener-watch sh)
+    (let ((w (shell-watch sh))) (and w (vector-ref w 0))))
+
+  ;; listener-watch! : Shell UvTcp -> Void
+  ;; Watch a listener that listens, where the socket can be asked (Unix): a
+  ;; prepare handle whose callback runs once each limits' listener-watch-turns
+  ;; turns of the loop, the turns between counted by libuv's side and never
+  ;; reaching Scheme, and a listener watch.  A loop that blocks takes no
+  ;; turns, so an idle server is not woken.  The shell keeps the handle, the
+  ;; watch and the listener's descriptor, which is libuv's and lasts as long
+  ;; as the listener is open.  A handle whose start raises is closed, and
+  ;; the raise goes on.
+  (define (listener-watch! sh tcp)
+    (when (listener-probe-supported?)
+      (let* ((fd (uv-fileno tcp)) (prepare (make-uv-prepare (shell-loop sh))))
+        (closing-on-raise sh prepare
+          (lambda ()
+            (uv-prepare-start! prepare (lambda (p) (listener-window! sh))
+                               (limits-listener-watch-turns (shell-limits sh)))))
+        (shell-watch-set! sh (vector prepare (make-listener-watch) fd)))))
+
+  ;; listener-window! : Shell -> Void
+  ;; A window of the loop's turns has passed.  If no connection arrived in
+  ;; it, the socket is asked whether one waits; one found waiting at two
+  ;; windows in a row was passed over by a whole window of turns, so libuv's
+  ;; accepts are failing, and the shell accepts once itself to learn why.
+  ;; An errno that is the listener's failure is the server's
+  ;; `listener-failed`.  A connection that accept took is closed, logged as
+  ;; `listener-probe-accepted`: the listener listens after all.
+  (define (listener-window! sh)
+    (let ((w (shell-watch sh)))
+      (when w
+        (let ((watch (vector-ref w 1)) (fd (vector-ref w 2)))
+          (when (and (listener-watch-window! watch)
+                     (eq? (listener-watch-probed! watch (listener-ready? fd)) 'stalled))
+            (let ((answer (listener-accept! fd)))
+              (case (listener-watch-accepted! watch answer)
+                ((failed) (stopping! sh (list 'listener-failed answer)))
+                (else (when (eq? answer 'accepted)
+                        (log! sh 'listener-probe-accepted '()))))))))))
 
   ;; accept! : Shell UvTcp -> (U UvTcp #f)
   ;; The connection the listener has taken, or #f, logged as `accept-failed`,
@@ -850,10 +904,16 @@
         kept))
 
   ;; listener-close! : Shell -> Void
-  ;; Close the listener, if the shell has one.  Its close closes a connection
-  ;; libuv held for it, so the shell owes no accept.
+  ;; Close the listener, if the shell has one, and first its watch's handle:
+  ;; the descriptor the watch asks is the listener's, and is gone with it.
+  ;; The listener's close closes a connection libuv held for it, so the
+  ;; shell owes no accept.
   (define (listener-close! sh)
     (shell-accept-owed?-set! sh #f)
+    (let ((w (shell-watch sh)))
+      (when w
+        (shell-watch-set! sh #f)
+        (handle-close! sh (vector-ref w 0))))
     (let ((tcp (shell-listener sh)))
       (when tcp (handle-close! sh tcp))))
 
@@ -1920,8 +1980,9 @@
     (dispatch! c (list 'body-credit n)))
 
   ;; handle-close! : Shell UvHandle -> Void
-  ;; Close a handle: a connection's, the listener, a timer, a signal handle,
-  ;; an inbox's async handle, or one the server refused.  This is the one
+  ;; Close a handle: a connection's, the listener, its watch's prepare handle,
+  ;; a timer, a signal handle, an inbox's async handle, or one the server
+  ;; refused.  This is the one
   ;; uv-close! call (tests/test-close-ownership.sps holds it).  chez-libuv
   ;; runs the callback of a handle's first close alone, and a later close
   ;; does nothing, so every close passes the same callback, and what it does

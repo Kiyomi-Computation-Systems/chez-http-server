@@ -47,10 +47,17 @@
 ;;; have, and whatever supervises it starts it again: a listener that has
 ;;; stopped would otherwise leave a server that runs and never accepts.  A
 ;;; second shutdown, or a failure while draining, asks for nothing.
+;;;
+;;; WHY IT STOPPED LISTENING is kept, `server-reason`, so that its caller can
+;;; tell a supervisor: `shutdown` for a shutdown, or `(listener-failed
+;;; errno)`, from the event that began the drain and kept from then on.  The
+;;; first cause wins, since only a listening server acts on either.  A
+;;; supervisor that restarts a process only when it fails needs the second
+;;; to end the process with a failure.
 (library (http-server server)
   (export server-phases server-events server-actions
           make-server-state server-state? server-phase server-refused server-limits
-          server-deadline
+          server-deadline server-reason
           server-step)
   (import (rnrs) (http-server limits))
 
@@ -85,26 +92,48 @@
   ;; server-refused : ServerState -> Nat
   ;; server-limits : ServerState -> Limits
   ;; server-deadline : ServerState -> (U Nat #f)
+  ;; server-reason : ServerState -> (U #f Reason)
+  ;;   Reason = (U 'shutdown (List 'listener-failed Any)): why the server
+  ;;   stopped listening, or #f while it listens (WHY IT STOPPED LISTENING).
+  ;; make-server-state takes the reason last, or leaves it #f without it.
   (define-record-type (server-state make-server-state server-state?)
     (fields (mutable phase server-phase server-phase-set!)
             (mutable refused server-refused server-refused-set!)
             (immutable limits server-limits)
-            (mutable deadline server-deadline server-deadline-set!))
+            (mutable deadline server-deadline server-deadline-set!)
+            (mutable reason server-reason server-reason-set!))
     (protocol
      (lambda (new)
-       (lambda (phase refused limits deadline)
-         (unless (memq phase server-phases)
-           (assertion-violation 'make-server-state "not a server phase" phase))
-         (unless (and (fixnum? refused) (fx>=? refused 0))
-           (assertion-violation 'make-server-state "not a count of refusals" refused))
-         (unless (and (limits? limits)
-                      (let ((cap (limits-max-connections limits)))
-                        (and (integer? cap) (exact? cap) (>= cap 1))))
-           (assertion-violation 'make-server-state
-             "not a limits record with a connection cap of at least 1" limits))
-         (unless (or (not deadline) (instant? deadline))
-           (assertion-violation 'make-server-state "not the loop's time" deadline))
-         (new phase refused limits deadline)))))
+       (case-lambda
+        ((phase refused limits deadline) (checked new phase refused limits deadline #f))
+        ((phase refused limits deadline reason) (checked new phase refused limits deadline reason))))))
+
+  ;; checked : Constructor Phase Nat Limits (U Nat #f) (U #f Reason) -> ServerState
+  ;; A server state of these fields, each checked: a phase, a count of
+  ;; refusals, limits with a cap of at least 1, the loop's time or #f, and a
+  ;; reason, #f while listening.
+  (define (checked new phase refused limits deadline reason)
+    (unless (memq phase server-phases)
+      (assertion-violation 'make-server-state "not a server phase" phase))
+    (unless (and (fixnum? refused) (fx>=? refused 0))
+      (assertion-violation 'make-server-state "not a count of refusals" refused))
+    (unless (and (limits? limits)
+                 (let ((cap (limits-max-connections limits)))
+                   (and (integer? cap) (exact? cap) (>= cap 1))))
+      (assertion-violation 'make-server-state
+        "not a limits record with a connection cap of at least 1" limits))
+    (unless (or (not deadline) (instant? deadline))
+      (assertion-violation 'make-server-state "not the loop's time" deadline))
+    (unless (or (not reason) (reason? reason))
+      (assertion-violation 'make-server-state "not a reason the server stopped listening" reason))
+    (when (and reason (eq? phase 'listening))
+      (assertion-violation 'make-server-state "a listening server with a reason it stopped" reason))
+    (new phase refused limits deadline reason))
+
+  ;; reason? : Any -> Boolean — `shutdown`, or `(listener-failed errno)`.
+  (define (reason? x)
+    (or (eq? x 'shutdown)
+        (and (pair? x) (eq? (car x) 'listener-failed) (pair? (cdr x)) (null? (cddr x)))))
 
   ;; instant? : Any -> Boolean — the loop's time: an exact integer, at least 0.
   (define (instant? x) (and (integer? x) (exact? x) (>= x 0)))
@@ -120,10 +149,11 @@
       ((connection-arrived) (on-arrived s (car (shaped ev (list count?)))))
       ((shutdown-requested)
        (let ((f (shaped ev (list instant? count?))))
-         (stop-listening s '((close-listener)) (car f) (cadr f))))
+         (stop-listening s 'shutdown '((close-listener)) (car f) (cadr f))))
       ((listener-failed)
        (let ((f (shaped ev (list any? instant? count?))))
-         (stop-listening s (list '(close-listener) (list 'log 'listener-failed (car f)))
+         (stop-listening s (list 'listener-failed (car f))
+                         (list '(close-listener) (list 'log 'listener-failed (car f)))
                          (cadr f) (caddr f))))
       ((tick) (on-tick s (car (shaped ev (list instant?)))))
       ((connection-closed) (on-closed s (car (shaped ev (list count?)))))
@@ -156,14 +186,15 @@
            (server-refused-set! s (fx+ (server-refused s) 1))
            (values s '((refuse))))))
 
-  ;; listening, shutdown-requested or listener-failed -> draining: `actions`,
-  ;; a refusal episode's count, the drain logged with the `open` connections
-  ;; it waits for, and those told to finish, its deadline `now` plus the
-  ;; limits' drain timeout; with none open, stopped at once.  Otherwise
-  ;; nothing.
-  (define (stop-listening s actions now open)
+  ;; listening, shutdown-requested or listener-failed -> draining: `reason`
+  ;; kept, then `actions`, a refusal episode's count, the drain logged with
+  ;; the `open` connections it waits for, and those told to finish, its
+  ;; deadline `now` plus the limits' drain timeout; with none open, stopped
+  ;; at once.  Otherwise nothing, the reason kept as it was.
+  (define (stop-listening s reason actions now open)
     (case (server-phase s)
       ((listening)
+       (server-reason-set! s reason)
        (let ((head (append actions (end-episode! s) (list (list 'log 'draining open)))))
          (cond ((fxzero? open)
                 (server-phase-set! s 'stopped)
