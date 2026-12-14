@@ -3,7 +3,7 @@
 ;;; chez-libuv, chez-httparse (generated parser + decisions + methods),
 ;;; byte-machine (transitive) and uriparse, all on the one library path.
 (import (rnrs) (srfi :64) (testing)
-        (libuv)                          ; chez-libuv v0.11.0
+        (libuv)                          ; chez-libuv v0.12.0
         (generated httparse-message)     ; chez-httparse v0.6.0 (generated parser)
         (httparse decisions)             ; chez-httparse v0.6.0
         (httparse methods)               ; chez-httparse v0.6.0

@@ -132,3 +132,11 @@ MERGED to main on 2026-12-12, on the owner's "Do ritual on 266": **#266, an acce
 - **Open:** no PR is open. `fix/listener-spin` (#263, #262) is local and unpushed, its pin waiting for chez-libuv 0.12.0 on the Akku index; it now needs a rebase onto 81525ce, with conflicts in `accept!`, `listener-close!`, CHANGELOG.md and this file. The #265 fix is under `[Unreleased]`.
 
 NEXT: rebase `fix/listener-spin` onto main; `akku lock` once chez-libuv 0.12.0 is listed, then its pin commit and PR, when the owner asks. The rest is carried from the entries above.
+
+**CHEZ-LIBUV v0.12.0 PINNED, on `chore/pin-chez-libuv-v0.12.0` (2026-12-14),** on the owner's "Push and open pr", the pin on a branch and PR of its own so that its commit survives the squash, with #263's fix stacked on it.
+- **The tag:** `v0.12.0`, tag object 742a66e on 2c5b084, fetched from chez-libuv's remote and its signature verified here on 2026-12-10. It adds `uv-fileno` and prepare handles, `uv-prepare-start!` taking a stride counted in the shim; its session reports what existing calls allocate unchanged from v0.11.0. The shim is rebuilt by `make build`.
+- **Moved:** the gitlink, the Makefile's `LIBUV_PIN`, `Akku.manifest`'s `^0.12.0`, `global-constraints.md`'s dependency line, and `tests/test-integration.sps`'s comment. docs/performance.md keeps v0.11.0: its figures were measured on it.
+- **Not moved: `Akku.lock`.** chez-libuv 0.12.0 was submitted to the Akku index on 2026-12-10 and is not listed, so `akku lock` cannot name it, and `make check-pins` fails on that line alone: "Akku.lock locks chez-libuv at … 0.11.0 … not at 0.12.0". CI's `make test` fails on it until the lock is added to this commit's branch.
+- **The gate here:** not run on this branch alone. On #263's branch, which holds the same pin under its fix, `make -o check-pins test` passed, 63 suites and 2,707 expected passes, Linux x86_64 through `scripts/guix-env`, on 2026-12-12.
+
+NEXT: `akku lock` when 0.12.0 is listed, added to this branch; then its CI and the ritual, when the owner asks; then #263's PR, rebased onto main.
