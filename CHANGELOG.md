@@ -41,9 +41,6 @@ All notable changes to chez-http-server are recorded here. The format follows
 
 - **`make-limits` takes twenty fields**, `listener-watch-turns` last.
   `limits-with` and `limits-from-environment` need no change.
-
-### Changed
-
 - **chez-libuv v0.12.0**, which adds `uv-fileno` and prepare handles. The
   Akku dependency is `^0.12.0`.
 
