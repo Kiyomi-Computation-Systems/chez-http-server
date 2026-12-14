@@ -16,6 +16,11 @@ All notable changes to chez-http-server are recorded here. The format follows
   default, until the connection is taken and served. The failure is
   logged once.
 
+### Changed
+
+- **chez-libuv v0.12.0**, which adds `uv-fileno` and prepare handles. The
+  Akku dependency is `^0.12.0`.
+
 ## [0.12.0] - 2026-11-22
 
 The fourteenth release. A handler can wait for work done on another thread
