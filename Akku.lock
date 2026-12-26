@@ -10,10 +10,10 @@
        "bb647e07c03f103600ceb29d5545787bf0ba54563b1bbd98f3be7ac778305159")))
   ((name "chez-libuv")
    (location
-     (url "https://archive.akkuscm.org/archive/pkg/c/chez-libuv_0.11.0_repack.tar.xz"))
+     (url "https://archive.akkuscm.org/archive/pkg/c/chez-libuv_0.12.0_repack.tar.xz"))
    (content
      (sha256
-       "7959508d59b2554a870cb559f5058f577969e762c991f16bccd42beade5b6693"))
+       "5ab6f013bfff7f4ca4be84afff46602a9e2b9d65ea2ef89326418a34650c859d"))
    (scripts
      (cond-expand
        ((and pre-install (or darwin linux))
