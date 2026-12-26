@@ -16,17 +16,24 @@
 ;;;   - one that fails three times running is logged at its first alone, and
 ;;;     the connection served at the fourth;
 ;;;   - one that fails after uv_accept took the connection, which it closes,
-;;;     owes nothing once it has been tried again, libuv holding none, and a
-;;;     client that connects after is served;
+;;;     ends its client's stream with nothing read, owes nothing once it has
+;;;     been tried again, libuv holding none, and a client that connects
+;;;     after is served;
 ;;;   - a shell whose every accept fails still shuts down: its server stops,
 ;;;     nothing is left on its loop, and it owes no accept.
 ;;;
 ;;; The limits' tick is 1 ms, so the next tick, which tries again, is a turn
 ;;; or two away; each wait is capped by a count of the shell's turns.
 ;;;
-;;; Oracles: RFC 9112 §4's status line; libuv 1.52.1's uv_accept, which
-;;; answers EAGAIN when it holds no connection; and the failures each check
-;;; arranges.
+;;; The client of a connection closed with its request unread sees its stream
+;;; end one of two ways: the end of the stream, or ECONNRESET, since a socket
+;;; closed while bytes it received wait unread may answer its peer with a
+;;; reset (RFC 9293 §3.10.4, CLOSE).  Linux has answered the first here and
+;;; macOS the second; either is the connection closed.
+;;;
+;;; Oracles: RFC 9112 §4's status line; RFC 9293 §3.10.4; libuv 1.52.1's
+;;; uv_accept, which answers EAGAIN when it holds no connection; and the
+;;; failures each check arranges.
 (import (rnrs) (srfi :64) (testing)
         (libuv) (uv-testing) (shell-testing)
         (http-server)
@@ -101,6 +108,18 @@
           (bytevector-copy! bv 0 head 0 12)
           (utf8->string head)))))
 
+;; closed-unanswered : Rig Client Nat -> (List Symbol Symbol Nat)
+;; Turn the rig's shell until the client's stream has ended, `cap` turns at
+;; most: whether it did; `closed` if it ended at the end of the stream or by
+;; a reset, else what its end is; and how many bytes it read.
+(define (closed-unanswered r cl cap)
+  (let ((outcome (run-shell-until (rig-loop r) (rig-shell r)
+                                  (lambda () (not (eq? (client-end cl) 'open)))
+                                  cap)))
+    (list outcome
+          (if (memq (client-end cl) '(eof ECONNRESET)) 'closed (client-end cl))
+          (bytevector-length (client-bytes cl)))))
+
 ;; accept-failures : Rig -> (Listof (Pair Symbol (Listof Any))) — its log's.
 (define (accept-failures r)
   (filter (lambda (line) (eq? (car line) 'accept-failed)) (rig-log r)))
@@ -145,8 +164,8 @@
     (let ((r (open-rig)))
       (failing-after! r)
       (let ((lost (client! r)))
-        (test-equal "a connection whose accept failed after uv_accept is closed: its client reads the end, and nothing"
-                    '(satisfied ("short")) (answered r (list lost) 2000))
+        (test-equal "a connection whose accept failed after uv_accept is closed: its client's stream ends, and it read nothing"
+                    '(satisfied closed 0) (closed-unanswered r lost 2000))
         (test-eq "tried again, libuv holding none, the shell owes no accept"
                  'satisfied
                  (run-shell-until (rig-loop r) (rig-shell r)
