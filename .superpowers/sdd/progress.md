@@ -205,3 +205,13 @@ MERGED to main on 2026-12-26, on the owner's "do closing ritual on 269": **#269,
 - **Open:** #270, the listener-probe suite's wait, green or not on Linux unread here; it conflicts with this file and needs a rebase that keeps both entries.
 
 NEXT: #270's rebase, CI and ritual, when the owner asks. The rest is carried from the entries above.
+
+**THE LISTENER-PROBE SUITE WAITS FOR THE LISTENER TO BE READY, on `test/listener-probe-ready-wait` in a worktree from 887e637 (2026-12-26),** on the owner's "Fix it on a branch". Tests only; found on macOS while gating #269 on the new main.
+- **The red, Darwin arm64, on 887e637:** `tests/test-listener-probe.sps` failed 24 of 30 runs, two checks: "one a connection waits on is ready; its accept takes it; then it is not ready" answered `(#f EAGAIN #f)`, and, the connection never taken, its client's stream never ended.
+- **The cause, measured:** on macOS a loopback connection reaches the listener's queue after the client's connect has completed. Through the probe, the first poll after the connect callback said not ready in 4 of 5 trials and ready 2 to 18 µs later; plain sockets in Python, no libuv, the same in 3 of 3, ready about 35 µs later. The probe is right, and the shell, which acts only on a listener ready at two windows running and takes EAGAIN for nothing to do, is not touched by it.
+- **Changed:** after the client has connected the suite polls the listener until it is ready, 100,000 polls at most, then makes the same check; the header says why.
+- **Watched to fail:** on 887e637 as above; then three mutants of `listener-probe.sls`, shadowed on the library path, each failing the rows predicted: `listener-ready?` never true (the ready row), always true (the not-ready row and the ready row), and an accept that does not close what it took (the end-of-stream row).
+- **The gate, Darwin arm64:** the suite 5 passes, 100 of 100; `make test`, 63 suites, 2,701 expected passes and one failure, `tests/test-accept-retry.sps`'s reset, which is #269's to fix.
+- **Rebased onto 469887e (2026-12-26),** on the owner's "Rebase and push", after #269 merged and its reflect met this entry in this file: both kept, the suite's change applying as it was. CI on the first head, 5358cdf, passed both jobs on Linux. Darwin arm64 on the rebased tree, the first with both suites' fixes: `make test`, 63 suites, 2,702 expected passes, `ALL SUITES PASSED`.
+
+NEXT: #270's CI on the rebased head, then its ritual, when the owner asks. Not run: Windows.

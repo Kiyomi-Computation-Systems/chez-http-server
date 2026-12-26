@@ -5,7 +5,10 @@
 ;;; The listener is libuv's, on a loop this suite never runs, so that libuv
 ;;; takes nothing off the socket; the client connects on a second loop, which
 ;;; is run, so the kernel holds its connection on the listener's queue.  The
-;;; checks cover:
+;;; connection can reach that queue after the client's connect has completed,
+;;; as it does on macOS, some microseconds later; so the suite polls the
+;;; listener until it is ready, a capped count of times, before it checks
+;;; what a ready listener says.  The checks cover:
 ;;;   - a listener nothing waits on is not ready, and its accept answers
 ;;;     EAGAIN (POSIX.1-2017 accept: a non-blocking socket with no
 ;;;     connection to accept);
@@ -17,8 +20,9 @@
 ;;;     listening socket cannot be made to fail so, and the check is not run;
 ;;;   - the probe is supported here: the suite runs on Unix alone.
 ;;;
-;;; Each wait is capped by a count of turns that do not block, so a
-;;; connection never made, or never closed, fails its check by name.
+;;; Each wait is capped by a count of turns, or of polls, that do not block,
+;;; so a connection never made, never queued, or never closed fails its
+;;; check by name.
 ;;;
 ;;; Oracles: POSIX.1-2017's poll and accept, and Linux's accept(2).
 (import (rnrs) (srfi :64) (testing) (libuv) (http-server private listener-probe)
@@ -53,6 +57,9 @@
                   (uv-run clients 'nowait)
                   (turns (- left 1))))
               (test-eq "the client has connected" 'yes connected)
+              (let polls ((left 100000))
+                (when (and (not (listener-ready? fd)) (> left 0))
+                  (polls (- left 1))))
               (test-equal "one a connection waits on is ready; its accept takes it; then it is not ready"
                           '(#t accepted #f)
                           (let* ((ready (listener-ready? fd)) (answer (listener-accept! fd))
