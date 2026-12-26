@@ -25,7 +25,12 @@
 ;;; drain has 10 s: once a shutdown is asked for, the server waits that long
 ;;; for its connections to finish, then closes the rest.  The backlog
 ;;; reaches libuv's uv_listen as a C int, so it is at most 2147483647, the
-;;; largest a C int holds on every platform the project targets.  There is
+;;; largest a C int holds on every platform the project targets.  The
+;;; listener watch's window is 1 024 turns of the loop: how many pass with no
+;;; connection arriving before the listener is asked whether one waits on
+;;; it, which is how a listener that has stopped accepting is found.  It
+;;; reaches chez-libuv's prepare handle as a C unsigned, so it is 1 to
+;;; 4294967295.  There is
 ;;; no pipeline cap: the server answers one request at a time by design.
 ;;; Durations are stored in milliseconds; sizes and buffers in bytes.
 ;;; Timeout overrides are given in whole seconds; size and count overrides
@@ -69,19 +74,21 @@
     limits-write-high-water
     limits-write-low-water
     limits-drain-timeout-ms
+    limits-listener-watch-turns
     limits-deadline-ms
     address-from-environment)
   (import (rnrs))
 
   ;; make-limits :
   ;;   Nat Nat Nat Nat Nat Nat Nat Nat Nat Nat Nat (U Nat #f) Nat Nat Nat Boolean
-  ;;   Nat Nat Nat -> Limits
-  ;; The nineteen fields, in declaration order:
+  ;;   Nat Nat Nat Nat -> Limits
+  ;; The twenty fields, in declaration order:
   ;;   read-header-timeout-ms idle-timeout-ms body-inactivity-timeout-ms
   ;;   linger-timeout-ms write-timeout-ms tick-ms max-header-bytes max-header-count
   ;;   max-header-field-bytes max-header-value-bytes max-target-bytes
   ;;   max-body-bytes read-buffer-size max-connections backlog
   ;;   require-host? write-high-water write-low-water drain-timeout-ms
+  ;;   listener-watch-turns
   ;; (make-limits, limits? and the accessors are generated below.)
   (define-record-type limits
     (fields
@@ -103,7 +110,8 @@
       (immutable require-host?              limits-require-host?)
       (immutable write-high-water           limits-write-high-water)
       (immutable write-low-water            limits-write-low-water)
-      (immutable drain-timeout-ms           limits-drain-timeout-ms)))
+      (immutable drain-timeout-ms           limits-drain-timeout-ms)
+      (immutable listener-watch-turns       limits-listener-watch-turns)))
 
   ;; limits-with : Limits (Listof (Pair Symbol Any)) -> Limits
   ;; `base` with the fields named in `overrides` replaced, each as (name .
@@ -130,7 +138,7 @@
   ;; linger.
   (define default-limits
     (make-limits 60000 75000 60000 30000 60000 250 16384 100 8192 8192 8192 #f 16384 10000 511 #t
-                 262144 65536 10000))
+                 262144 65536 10000 1024))
 
   ;; limits-environment-variables : (Listof String)
   ;; The environment variables consulted by `limits-from-environment`,
@@ -154,7 +162,8 @@
       "CHEZ_HTTP_REQUIRE_HOST"
       "CHEZ_HTTP_WRITE_HIGH_WATER"
       "CHEZ_HTTP_WRITE_LOW_WATER"
-      "CHEZ_HTTP_DRAIN_TIMEOUT"))
+      "CHEZ_HTTP_DRAIN_TIMEOUT"
+      "CHEZ_HTTP_LISTENER_WATCH_TURNS"))
 
   ;; blank? : (U String #f) -> Boolean — an absent or empty value.
   (define (blank? s)
@@ -184,6 +193,10 @@
 
   ;; c-int-max : Nat — the largest C int, what uv_listen takes a backlog as.
   (define c-int-max 2147483647)
+
+  ;; c-unsigned-max : Nat — the largest C unsigned, what a prepare handle
+  ;; takes its stride as.
+  (define c-unsigned-max 4294967295)
 
   ;; env-integer : Lookup String Nat Nat [Nat] -> Nat
   (define env-integer
@@ -255,7 +268,8 @@
       (env-boolean     lookup "CHEZ_HTTP_REQUIRE_HOST"            #t)
       high
       low
-      (env-seconds->ms lookup "CHEZ_HTTP_DRAIN_TIMEOUT"           10000)))
+      (env-seconds->ms lookup "CHEZ_HTTP_DRAIN_TIMEOUT"           10000)
+      (env-integer     lookup "CHEZ_HTTP_LISTENER_WATCH_TURNS"    1024  1 c-unsigned-max)))
 
   ;; limits-deadline-ms : Limits Symbol -> Nat
   ;; How long a deadline of `kind` lasts: each kind the connection core arms

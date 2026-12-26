@@ -96,6 +96,18 @@ LimitNOFILE=16384
 TimeoutStopSec=15
 ```
 
+`Restart=on-failure` restarts a process that exits with a failure, and a
+program that ends in `(serve handler)` exits 0 however it stopped. `serve`
+returns why it stopped, so end the program with it:
+
+```scheme
+(exit (if (eq? (serve handler) 'shutdown) 0 1))
+```
+
+A `SIGTERM` then exits 0 and stays stopped; a listener that failed exits 1
+and is started again. Docker's `restart: on-failure` reads the exit the
+same way.
+
 ## Settings worth a look
 
 The defaults are safe for most sites. Change them when you know why:

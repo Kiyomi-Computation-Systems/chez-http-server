@@ -106,11 +106,24 @@ Send the process `SIGTERM` (what Docker, Kubernetes and systemd send) or
    through the taker's drain call, and waits for it to close.
 5. After `CHEZ_HTTP_DRAIN_TIMEOUT` (10 s) it closes whatever is still open,
    at once.
-6. Once no connection is left, `serve` returns.
+6. Once no connection is left, `serve` returns `'shutdown`.
 
 It logs `draining` with the connections it waits for, `drain-timeout` if
 step 5 closed any, and `stopped` at the end. A second signal changes
 nothing. The server watches for both signals before it logs `listening`, so
 one sent the moment that line appears drains it too. If the listener fails,
-the server drains the same way, so whatever supervises it can start it
-again.
+the server logs `listener-failed` with the error, and drains the same way.
+`serve` then returns `(listener-failed errno)`, so a program can exit with a
+failure and whatever supervises it can start it again
+([Deploying](deploying.md)).
+
+On Linux and macOS libuv does not report a listener that stops accepting,
+so the server watches for it: if a connection waits on the listener while
+`CHEZ_HTTP_LISTENER_WATCH_TURNS` turns of the loop pass twice with none
+accepted, the server tries one accept itself. An error is the failure,
+unless it only says that nothing waits, that the call was interrupted, or
+that the process is out of file descriptors. An error that belongs to that
+one connection, such as a firewall's refusal, is a failure only the second
+time in a row. An idle server is not woken
+for this. If that accept takes a connection after all, it is closed, and
+logged as `listener-probe-accepted`.
