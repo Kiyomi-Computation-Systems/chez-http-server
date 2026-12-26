@@ -215,3 +215,15 @@ NEXT: #270's rebase, CI and ritual, when the owner asks. The rest is carried fro
 - **Rebased onto 469887e (2026-12-26),** on the owner's "Rebase and push", after #269 merged and its reflect met this entry in this file: both kept, the suite's change applying as it was. CI on the first head, 5358cdf, passed both jobs on Linux. Darwin arm64 on the rebased tree, the first with both suites' fixes: `make test`, 63 suites, 2,702 expected passes, `ALL SUITES PASSED`.
 
 NEXT: #270's CI on the rebased head, then its ritual, when the owner asks. Not run: Windows.
+
+MERGED to main on 2026-12-26, on the owner's "do closing ritual on 270": **#270, the listener-probe suite waits for the listener to be ready** (the entry above).
+- **CI.** The PR's rebased head, 4d537df, passed both jobs, 52023570215, read with the PR mergeable and clean: the linux job's log shows `listener-probe` at 6 expected passes and `ALL SUITES PASSED`. Main's run on #269's reflect, 52022846953 (469887e), passed; the one on its squash, aefde79, reads cancelled, superseded by it.
+- **The merge.** 4d537df squashed as 7377c07 with the head's SHA given to the merge; its tree is the tested head's, 9a08ce7. The main checkout was fast-forwarded to it; `test/listener-probe-ready-wait` deleted on the remote, then locally.
+- **`make test` on 7377c07, Darwin arm64:** 63 suites, 2,702 expected passes, `ALL SUITES PASSED`: main is green on macOS again, with #269's and #270's suites both in.
+- **Reflection.**
+  1. **Test the fixes together before the last one merges.** Each branch alone still showed the other's red, so neither gate could say main would pass. The rebase of the second onto the first was the first tree to hold both, and its `make test` is the one that counts.
+  2. **A wait in a test may use the thing under test, if a mutant of it still fails by name.** The suite waits on `listener-ready?` itself. A probe that never answers ready runs the wait out and fails the ready row; one that always does fails the not-ready row before the wait is reached.
+  3. **Do not cut a push's output to its last line.** The first leased push answered an error whose reason `tail -1` dropped; the same push went through when run again. What failed is not known.
+- **Open:** no PR is open.
+
+NEXT: carried from the entries above: `akku publish` 0.12.0 when the owner asks, and the rest.
