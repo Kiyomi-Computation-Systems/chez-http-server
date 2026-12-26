@@ -32,7 +32,7 @@ SRFI_DIR         := vendor/chez-srfi
 BYTE_MACHINE_DIR := $(HTTPARSE_DIR)/vendor/byte-machine
 VTEST_DIR        := vendor/vtest2
 
-LIBUV_PIN        := afe79a538b708be60b83cb567236bc6e6390a7db  # v0.11.0
+LIBUV_PIN        := 2c5b08451b7efddecc3a14904431ed503d72f57b  # v0.12.0
 HTTPARSE_PIN     := 46a38cb3d2cf81c7ec159d29c0d5f16e71e057b3  # v0.6.0
 URIPARSE_PIN     := 335b0babdfc30c1562634cb2ed149155fb3918f1  # v0.9.0
 SRFI_PIN         := 7879b527f267f067416552fb989135ad1b4ea436
