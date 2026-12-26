@@ -172,3 +172,15 @@ NEXT: this branch's CI and the ritual, when the owner asks; then #263's PR, reba
 - **Rebased onto the pin's lock (2026-12-26),** on the owner's "do it", after the pin's branch gained 236e5db (`Akku.lock` at chez-libuv 0.12.0) and #268 showed a conflict: the seven commits were rebased onto it, this file's conflict resolved by hand at one of them (both kept, the pin's lines first); `Akku.lock` and the code merged clean, and the tree differs from the branch before it by 236e5db's two files alone. **The gate after it, Linux x86_64 through `scripts/guix-env`:** `make check-pins` passes, every `akku ok` line, chez-libuv at 0.12.0 in all three places; `make test`, `ALL SUITES PASSED`.
 
 NEXT: #267's CI and ritual, then this PR's base moved to main, and its ritual, when the owner asks. #262's docs are written (decision 0040's item 3): docs/deploying.md's exit by the reason, docs/connections.md and docs/reference.md's `serve`, and CHANGELOG.md; `check-site` green. The review's findings are all fixed, filed or recorded. The rest is carried from the entry above.
+
+MERGED to main on 2026-12-26, on the owner's "do rituals": **#267, the pin of chez-libuv v0.12.0,** as e76d374, then **#268, a dead listener on Unix is found and `serve` returns why it stopped** (the entries above), as 8079745, closing #263 and #262.
+- **Two PRs,** so the pin, its range and its lock land on a commit of their own under the squash. #267's two commits (the pin, then the lock) are that one commit.
+- **CI.** #267's head, 236e5db, passed both jobs (51969985163); main's run on e76d374 passed (52017268544). #268's head after the last rebase, d078b91, passed both jobs (52017324931); main's run on 8079745 passed both (52017692677). The logs' counts were not read.
+- **The merges.** #267 squashed first, its branch kept until #268 was retargeted to main; `fix/listener-spin` rebased onto e76d374 with `--onto`, its tree the same as before the rebase, and pushed with a lease on the remote's tip; then squashed, 8079745's tree being d078b91's (687ce82). Both branches deleted on the remote, `fix/listener-spin` locally. #262 closed by hand.
+- **Reflection.**
+  1. **A stacked PR conflicts in this file whenever its base moves,** since both entries end where the next begins. One conflict, resolved once, by keeping both; the check that the rebased tree differs from the old one by the base's commit alone is what makes the resolution trusted.
+  2. **"Closes #A and #B" closes only #A.** Each issue needs its own keyword.
+  3. **`gh pr merge` refuses a draft,** and says so only at the merge. Both PRs were marked ready here, at the ritual.
+- **Open:** no PR is open. The local branch `chore/pin-chez-libuv-v0.12.0` (3e08d0f) is held by the worktree `.claude/worktrees/issue-265-accept-retry`, whose `vendor/chez-libuv` differs from its gitlink; neither was touched. `feat/serve-returns-why` is kept, local. The accept-retry check fails on macOS arm64, with no issue filed. The pin, the watch and `serve`'s reason are under `[Unreleased]`.
+
+NEXT: a release, when the owner asks. The rest is carried from the entries above.
