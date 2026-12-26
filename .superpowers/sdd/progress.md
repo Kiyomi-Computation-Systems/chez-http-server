@@ -193,3 +193,15 @@ NEXT: a release, when the owner asks. The rest is carried from the entries above
 - **Rebased onto 8079745 (2026-12-26),** after #267 and #268 merged and #269 conflicted here: both entries kept, the suite's change applying as it was. Darwin arm64, chez-libuv v0.12.0: the suite 16 passes; `make test`, 63 suites, 2,700 expected passes and two failures, both in `tests/test-listener-probe.sps`, which came with #268 and is not this branch's: after the client's connect completes, the listener's poll answers not ready and its accept EAGAIN, `(#f EAGAIN #f)` for `(#t accepted #f)`, and the client's stream has not ended.
 
 NEXT: #269's CI, then its ritual, when the owner asks. Open: `tests/test-listener-probe.sps` on macOS. Not run: Linux, Windows.
+
+MERGED to main on 2026-12-26, on the owner's "do closing ritual on 269": **#269, a reset counts as the lost connection's close in accept-retry** (the entry above).
+- **CI.** The PR's head, cac9c5f, passed both jobs, 52018382966, read with the PR mergeable and clean: the linux job's log shows `accept-retry` run and `ALL SUITES PASSED`.
+- **The merge.** cac9c5f squashed as aefde79 with the head's SHA given to the merge; its tree is the tested head's, 0218c72. The main checkout, on a clean `main` ten commits behind, was fast-forwarded to it and its chez-libuv checkout moved to v0.12.0 (its shim is not rebuilt: `make build` there). `test/accept-retry-reset` deleted on the remote, then locally.
+- **`make test` on aefde79, Darwin arm64:** 63 suites, 2,701 expected passes and one failure, `tests/test-listener-probe.sps`'s ready row, which is #270's to fix.
+- **Reflection.**
+  1. **A gate that ran on one system says nothing of the next.** #266's and #268's suites were green on Linux and red on macOS from their first merge, one every run and one 24 runs of 30. Each PR's "Not run: macOS" line was the place to look; the pin's gate on macOS is what found them.
+  2. **Ask the socket before blaming the code under test.** Both reds were what the kernel does and the suite did not allow for: a reset for a close with bytes unread, and a connection queued after its connect completes. Printing the check's own values, then the same question in plain Python sockets, settled each in minutes and kept `src/` untouched.
+  3. **Main can move twice under an open PR.** #269 was rebased for #267 and #268, then again for their reflect, each a conflict in this file alone. Fetch right before the push, and expect the ledger's tail to be where two branches meet.
+- **Open:** #270, the listener-probe suite's wait, green or not on Linux unread here; it conflicts with this file and needs a rebase that keeps both entries.
+
+NEXT: #270's rebase, CI and ritual, when the owner asks. The rest is carried from the entries above.
