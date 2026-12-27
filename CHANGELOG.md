@@ -6,6 +6,16 @@ All notable changes to chez-http-server are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-26
+
+The fifteenth release. A listener that stops accepting on Linux or macOS is
+now noticed, logged and drains the server, where it spun the loop at full
+CPU in silence; and an accept that fails is tried again, where it left the
+listener unwatched. `serve` returns why the server stopped, so a program can
+exit non-zero for a supervisor that restarts on failure.
+`CHEZ_HTTP_LISTENER_WATCH_TURNS` is new, `make-limits` takes a twentieth
+field, and chez-libuv moves to v0.12.0.
+
 ### Fixed
 
 - **An accept that fails no longer leaves the listener unwatched.** If the
@@ -877,7 +887,8 @@ two runs of three rounds (`.plans/research/spike/m8-load.sh`):
   | a JSON POST, body read whole | 2,624 B |
   | a browser's GET with eleven fields | 3,312 B |
 
-[Unreleased]: https://github.com/Kiyomi-Computation-Systems/chez-http-server/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/Kiyomi-Computation-Systems/chez-http-server/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/Kiyomi-Computation-Systems/chez-http-server/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/Kiyomi-Computation-Systems/chez-http-server/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Kiyomi-Computation-Systems/chez-http-server/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Kiyomi-Computation-Systems/chez-http-server/compare/v0.9.1...v0.10.0
