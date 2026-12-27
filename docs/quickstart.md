@@ -1,8 +1,8 @@
 # Quickstart
 
-A first server, one step at a time. Each step is a whole program: save it,
-run it with `make run PROGRAM=your-file.sps`, and try it with `curl` from
-another terminal. Ctrl-C stops it.
+This page builds a first server, one step at a time. Each step is a whole
+program. Save the program, run it with `make run PROGRAM=your-file.sps`,
+and try it with `curl` from another terminal. Ctrl-C stops the server.
 
 ## 1. Answer every request
 
@@ -14,11 +14,13 @@ another terminal. Ctrl-C stops it.
    (make-response 200 #f '() (string->utf8 "Hello\n"))))
 ```
 
-- `serve` starts the server and runs until you stop it. It listens on
-  `127.0.0.1:8080` and prints `listening 127.0.0.1 8080`.
-- The handler, the `lambda`, gets each request and returns a response.
-- `make-response` takes a status, a reason phrase (`#f` means the usual one,
-  here `OK`), a list of headers, and the body as bytes.
+- `serve` starts the server and runs until you stop it. The server listens
+  on `127.0.0.1:8080` and prints `listening 127.0.0.1 8080`.
+- The handler is the `lambda`. The handler receives each request and returns
+  a response.
+- `make-response` takes a status, a reason phrase, a list of headers, and
+  the body as bytes. A reason phrase of `#f` means the usual phrase, which
+  is `OK` here.
 
 ```text
 $ curl -i http://127.0.0.1:8080/
@@ -58,13 +60,13 @@ HTTP/1.1 404 Not Found
 ...
 ```
 
-A handler routes with plain Scheme: here a `cond` on the path. Headers are
-pairs of bytevectors, `(name . value)`.
+A handler routes with plain Scheme. This handler uses a `cond` on the path.
+Each header is a pair of bytevectors, `(name . value)`.
 
 ## 3. Read a body
 
-A request with a body reaches your handler before its body has arrived. To
-read it, answer with a *reader* instead of a response:
+A request with a body reaches your handler before the body has arrived. To
+read the body, answer with a *reader* instead of a response:
 
 ```scheme
 (import (rnrs) (http-server))
@@ -84,14 +86,15 @@ $ curl --data 'hello there' http://127.0.0.1:8080/
 got 11 bytes
 ```
 
-`read-whole-body` collects the body, up to 1 MiB by default, then calls your
-procedure with it. For bodies of any size, read them piece by piece with
-`read-body` ([Bodies and streaming](bodies.md)).
+`read-whole-body` collects the body, up to 1 MiB by default, and then calls
+your procedure with the body. To read a body of any size, read the body
+piece by piece with `read-body` ([Bodies and streaming](bodies.md)).
 
 ## 4. Stream a response
 
-When you don't have the whole body up front, give a *producer*: a procedure
-the server calls for each next piece, until it returns the eof object.
+When you do not have the whole body in advance, use a *producer* as the
+body. A producer is a procedure that the server calls for each next piece,
+until the producer returns the eof object.
 
 ```scheme
 (import (rnrs) (http-server))
@@ -107,9 +110,9 @@ the server calls for each next piece, until it returns the eof object.
                           (string->utf8 (string-append "line " (number->string n) "\n"))))))))
 ```
 
-The server sends it chunked, and asks for more only as fast as the client
-reads. If you know the length, wrap the producer in `sized-body` and the
-server sends `Content-Length` instead
+The server sends the body chunked, and asks for more pieces only as fast as
+the client reads. If you know the length, wrap the producer in `sized-body`.
+The server then sends `Content-Length` instead
 ([Streaming with a length](bodies.md#streaming-with-a-length)).
 
 ## 5. Change where it listens
@@ -120,11 +123,12 @@ Settings come from the environment:
 CHEZ_HTTP_PORT=3000 make run PROGRAM=your-file.sps
 ```
 
-Every setting, from the port to each timeout, is in
-[Configuration](configuration.md).
+[Configuration](configuration.md) lists every setting, from the port to
+each timeout.
 
 ## Next
 
-- [Examples](examples.md): more complete servers, a file server among them.
-- [Handlers](handlers.md): everything a handler can read and answer.
-- [Waiting](waiting.md): handlers that wait for something before answering.
+- [Examples](examples.md): more complete servers, including a file server.
+- [Handlers](handlers.md): everything that a handler can read and answer.
+- [Waiting](waiting.md): handlers that wait for something before they
+  answer.
