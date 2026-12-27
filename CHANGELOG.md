@@ -6,6 +6,15 @@ All notable changes to chez-http-server are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The Guix container has Akku 1.2.0,** so `scripts/guix-env make
+  check-akku` installs the package as a user would on a host with no akku
+  and no libuv. `make check-guix` now ends with it.
+- **`make test` builds vtest again when the kept binary does not run,**
+  as after the Guix container's packages change. It used to keep it, and
+  the clients suite failed.
+
 ## [0.13.0] - 2026-12-26
 
 The fifteenth release. A listener that stops accepting on Linux or macOS is
