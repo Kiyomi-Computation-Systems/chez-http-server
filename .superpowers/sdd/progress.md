@@ -195,3 +195,17 @@ NEXT: `akku publish` of 0.12.0 from its tag and of 0.13.0 from its own, from a f
 - **Not listed yet, and not polled:** the index held chez-http-server at 0.9.1 and 0.11.0 earlier today. A listing has taken from hours to days.
 
 NEXT: once the owner says 0.13.0 is listed, the install check from the index in a throwaway project; #272's ritual, when the owner asks. The rest is carried from the entries above, less `akku publish` 0.12.0.
+
+**THE DOCS IN PLAINER LANGUAGE, #273 AND #274 MERGED (2026-12-27),** on the owner's "Do closing ritual". A language-only sweep for readers whose first language is not English and for machine translation: no code block, command line, signature, version or clone line changed.
+- **#273, squash 3f76414** (tree equal to its tested head d116557): `CONTRIBUTING.md` gains "Writing docs", the rules, accepted by the owner's "Accept as recommended"; `README.org`, `examples/README.org` and the docs pages README, quickstart, examples, installing, how-it-works, requests and responses follow them. Eight headings renamed; the one inbound link, in `docs/waiting.md`, moved with its heading.
+- **#274, squash e49a199** (tree equal to its tested head 963bc25, rebased onto 3f76414 with the tree unchanged): handlers, bodies, waiting, upgrades, testing, connections, configuration, deploying, performance, building and the API reference, on the owner's "Accept, start PR B". Eight headings renamed, none with an inbound link.
+- **Two facts corrected against the source in #274:** python3 and awk are needs of the vtest2 build (`tests/build-vtest.sh`), not test clients; a config error identifies its variable, for most settings as an irritant and not in its message (`src/http-server/limits.sls`).
+- **Gates:** `make test` on macOS arm64 at each PR's head, `make check-site` and `make check-help`; CI `linux` and `site` green on each head, and main's run on 3f76414 green before #274 merged. A fresh reviewer compared old and new text sentence by sentence before each PR; its findings, each a narrowed or shifted meaning, were fixed before the PR opened.
+- **Reflect:**
+  1. **A plainer sentence can be a narrower one.** Most findings were a general statement rewritten as one of its cases ("the producer is never called" became a HEAD-only statement; `check-imports` became libuv only). Splitting a sentence needs each half checked against the source, not against the old sentence.
+  2. **The rewrite found two statements that were already wrong.** Both read naturally in the old text; stating them as subject, verb and object made the claim checkable.
+  3. **No test reads README.org's links or CONTRIBUTING's anchors into `docs/building.md`.** They were checked by hand.
+- **Left:** `tests/site-unit.sps` keeps the old heading "A file server, like Python's" as a slug row (still a valid row); `AGENTS.md` does not carry the writing rules; no `CHANGELOG.md` entry. Branches deleted on the remote and locally; the main checkout's `main` is not caught up from this worktree.
+- **Open:** #272.
+
+NEXT: carried from the entry above.
