@@ -10,35 +10,41 @@ An HTTP 1.1 Server for Chez Scheme built on libuv.
 
 ** Features
 
-- *HTTP/1.0 and 1.1 on libuv.* ~serve~ runs your handler for each request,
-  one at a time per connection, with keep-alive. A request in HTTP/1.2 to 1.9
-  is served as 1.1.
-- *Bounded by default.* Every limit and timeout has an nginx-style default and
-  an environment override, and a client that stalls is closed (see
+- *HTTP/1.0 and 1.1 on libuv.* ~serve~ runs your handler for each request.
+  Each connection runs one request at a time, and the server keeps
+  connections alive. The server serves a request in HTTP/1.2 to 1.9 as
+  HTTP/1.1.
+- *Bounded by default.* Every limit and timeout has a default like the
+  default of nginx, and an environment variable can change it. The server
+  closes the connection of a client that stalls (see
   [[file:docs/configuration.md][docs/configuration.md]]).
-- *Streaming both ways.* A handler reads a request's body as it arrives and
-  can stream its response, so a big upload or download is never held in
-  memory whole. It hears when its response is done, and how it ended, so it
-  can log it or close the file it streamed from (see
+- *Streaming both ways.* A handler reads the body of a request as the body
+  arrives, and a handler can stream the response. So the server never keeps
+  a whole large upload or download in memory. The server tells the handler
+  when the response is done and how the response ended. The handler can then
+  log the result or close the file that it streamed from (see
   [[file:docs/handlers.md][docs/handlers.md]]).
 - *Handlers that wait.* A handler can wait for another request, a time, a
-  deadline, a name's lookup or its own body, read a piece at a time or
-  through a port, and is told when its client leaves (see
+  deadline, the lookup of a name, or the body of its own request. The
+  handler can read the body one piece at a time or through a port. The
+  server tells the handler when the client leaves (see
   [[file:docs/waiting.md][docs/waiting.md]]).
-- *Upgrades.* A handler can take an upgrade, a WebSocket's say, and speak the
-  new protocol over the connection itself; its close is as gentle as the
-  server's own.
+- *Upgrades.* A handler can accept an upgrade, for example to WebSocket, and
+  then use the new protocol on the same connection. The upgraded connection
+  closes as gently as the server closes its own connections.
 - *Handlers tested without a socket.* ~(http-server testing)~ runs a handler,
-  waits and all, against a scripted client, on a clock the test moves (see
-  [[file:docs/testing.md][docs/testing.md]]).
-- *Graceful shutdown.* Sent SIGTERM or SIGINT (Ctrl-C), it finishes the
-  requests in flight, closes the rest after ~CHEZ_HTTP_DRAIN_TIMEOUT~, and
-  ~serve~ returns (see [[file:docs/connections.md][docs/connections.md]]).
-- *Tested against the real thing.* curl, ApacheBench, vtest2's scripts and an
-  oha load test run against the server. llhttp's and libhtp's request
-  corpora, AWS http-desync-guardian's cases, the strict request tests of
-  Kestrel, Apache httpd and lighttpd, and request-smuggling vectors check what
-  it accepts and refuses.
+  including its waits, against a scripted client. The test controls the
+  clock (see [[file:docs/testing.md][docs/testing.md]]).
+- *Graceful shutdown.* When the process receives SIGTERM or SIGINT (Ctrl-C),
+  the server finishes the requests in progress. After
+  ~CHEZ_HTTP_DRAIN_TIMEOUT~ the server closes the connections that are still
+  open. Then ~serve~ returns (see [[file:docs/connections.md][docs/connections.md]]).
+- *Tested against real clients and independent test corpora.* curl,
+  ApacheBench, the scripts of vtest2 and an oha load test run against the
+  server. The request corpora of llhttp and libhtp, the cases of AWS
+  http-desync-guardian, the strict request tests of Kestrel, Apache httpd
+  and lighttpd, and request-smuggling vectors check what the server accepts
+  and refuses.
 
 The API may change in any release before 1.0. [[file:CHANGELOG.md][CHANGELOG.md]] lists what each
 release changes.
@@ -54,31 +60,34 @@ release changes.
 #+end_src
 
 Save it as ~hello.sps~, start it with ~make run PROGRAM=hello.sps~, and
-~curl http://127.0.0.1:8080/~. The [[file:docs/quickstart.md][quickstart]] goes on from there.
+~curl http://127.0.0.1:8080/~. The [[file:docs/quickstart.md][quickstart]] continues from this point.
 
-To use it from a project of your own, put its libraries on Chez's library
-path, or install it with [[https://akkuscm.org][Akku]]; [[file:docs/installing.md][installing]] says how.
+To use the server from your own project, put the libraries of the server on
+the library path of Chez, or install the server with [[https://akkuscm.org][Akku]]. [[file:docs/installing.md][installing]]
+describes both ways.
 
 ** Build and test
 
 Prerequisites:
 
 - *Chez Scheme* 10.4.1 or later, threaded build (the binary is ~chez~)
-- *libuv* 1.48 or later that ~pkg-config~ can see (~brew install libuv~, or
-  ~apt install libuv1-dev~ on Ubuntu 24.04 or later), plus a C compiler — the
-  chez-libuv shim is built from source. With no libuv, or an older one such as
-  Debian 12's 1.44, chez-libuv builds its own, which needs CMake 3.10 or later
-  (Debian 12's own builds it)
-- For ~make test~, the real clients the tests run against the server: *curl*,
-  *ab* (~apache2-utils~ on Linux), vtest2, which ~make vtest~ builds from
-  source with *pcre2* that ~pkg-config~ can see and *zlib* (~brew install
-  pcre2~ or ~apt install libpcre2-dev zlib1g-dev~), *python3* and *awk*, and
-  oha, the load test's client, whose release binary ~make oha~ downloads and
-  checks (macOS and Linux, amd64 and arm64)
+- *libuv* 1.48 or later that ~pkg-config~ can find (~brew install libuv~, or
+  ~apt install libuv1-dev~ on Ubuntu 24.04 or later), and a C compiler,
+  because the chez-libuv shim is built from source. If there is no libuv, or
+  only an older libuv such as version 1.44 in Debian 12, chez-libuv builds
+  its own libuv. That build needs CMake 3.10 or later. The CMake in
+  Debian 12 is new enough.
+- For ~make test~, the real clients that the tests run against the server:
+  *curl*, *ab* (~apache2-utils~ on Linux), vtest2 and oha. ~make vtest~
+  builds vtest2 from source. That build needs *pcre2* that ~pkg-config~ can
+  find, *zlib* (~brew install pcre2~ or ~apt install libpcre2-dev
+  zlib1g-dev~), *python3* and *awk*. oha is the client of the load test.
+  ~make oha~ downloads the release binary of oha and checks it (macOS and
+  Linux, amd64 and arm64).
 
-Dependencies are pinned git submodules under ~vendor/~ (chez-libuv,
-chez-httparse, uriparse, chez-srfi and vtest2 for the tests; byte-machine
-arrives under chez-httparse):
+The dependencies are pinned git submodules under ~vendor/~: chez-libuv,
+chez-httparse and uriparse, and chez-srfi and vtest2 for the tests.
+byte-machine comes inside chez-httparse.
 
 #+begin_src sh
 git clone --recursive https://github.com/Kiyomi-Computation-Systems/chez-http-server.git
@@ -87,21 +96,22 @@ make build   # builds the chez-libuv shim and assembles the one library path
 make test    # runs every tests/test-*.sps
 #+end_src
 
-~make test~ builds vtest2 and downloads oha itself the first time.
-~make help~ lists every target; ~make check-pins~ verifies each submodule sits
-at its pinned release commit, and ~Akku.manifest~'s dependencies at the same
-versions.
+The first time that it runs, ~make test~ builds vtest2 and downloads oha.
+~make help~ lists every target. ~make check-pins~ verifies that each
+submodule is at its pinned release commit, and that the dependencies in
+~Akku.manifest~ are at the same versions.
 
-With Docker, ~scripts/docker-env make test~ runs it in a container that
-holds every prerequisite, and on a machine with Guix ~scripts/guix-env make
-test~ does the same in a pinned one; see "In Docker" and "On a Guix host" in
-[[file:docs/building.md][docs/building.md]].
+With Docker, ~scripts/docker-env make test~ runs the tests in a container
+that has every prerequisite. On a machine with Guix, ~scripts/guix-env make
+test~ does the same in a pinned container. See "In Docker" and "On a Guix
+host" in [[file:docs/building.md][docs/building.md]].
 
 ** Examples
 
-[[file:examples/][examples/]] holds small servers to copy from, each one file: a hello world,
-reading bodies, streaming and server-sent events, a long poll, and a file
-server that does what ~python3 -m http.server~ does:
+[[file:examples/][examples/]] contains small servers that you can copy from. Each server is one
+file. The examples are a hello world, reading bodies, streaming and
+server-sent events, a long poll, and a file server. The file server does
+what ~python3 -m http.server~ does:
 
 #+begin_src sh
 make run PROGRAM=examples/file-server.sps ARGS="8000 --directory ."
@@ -112,20 +122,20 @@ make run PROGRAM=examples/file-server.sps ARGS="8000 --directory ."
 The guides are in [[file:docs/README.md][docs/]]: [[file:docs/installing.md][installing]], a [[file:docs/quickstart.md][quickstart]], [[file:docs/handlers.md][handlers]],
 [[file:docs/bodies.md][bodies and streaming]], [[file:docs/waiting.md][waiting]], [[file:docs/upgrades.md][upgrades]], [[file:docs/testing.md][testing handlers]], [[file:docs/requests.md][requests]], [[file:docs/responses.md][responses]],
 [[file:docs/connections.md][connections]], [[file:docs/configuration.md][configuration]], [[file:docs/deploying.md][deploying]], [[file:docs/how-it-works.md][how it works]], [[file:docs/performance.md][performance]],
-and the [[file:docs/reference.md][API reference]]. Each release publishes them as a
+and the [[file:docs/reference.md][API reference]]. Each release publishes the guides as a
 website: [[https://kiyomi-computation-systems.github.io/chez-http-server/]].
 
 ** Contributing
 
-[[file:CONTRIBUTING.md][CONTRIBUTING.md]] says how to set up, which checks a pull request must pass,
-and the house rules.
+[[file:CONTRIBUTING.md][CONTRIBUTING.md]] describes how to set up, which checks a pull request must
+pass, and the rules of the project.
 
 ** Security
 
-Report a vulnerability privately; [[file:SECURITY.md][SECURITY.md]] says how.
+Report a vulnerability privately. [[file:SECURITY.md][SECURITY.md]] describes how.
 
 ** License
 
-© [[https://kiyomicomputation.systems/][Kiyomi Computation Systems LLC]]. Licensed under BSD 3-Clause — see
-[[file:LICENSE][LICENSE]]. Third-party components and their licenses are listed in
-[[file:NOTICE][NOTICE]].
+© [[https://kiyomicomputation.systems/][Kiyomi Computation Systems LLC]]. This project is licensed under
+BSD 3-Clause. See [[file:LICENSE][LICENSE]]. [[file:NOTICE][NOTICE]] lists the third-party components and
+their licenses.
