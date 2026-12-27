@@ -1,13 +1,13 @@
 # Waiting
 
-Sometimes a handler cannot answer yet: it waits for another request, for a
-moment to pass, for a DNS lookup, or for work another thread does. A plain
-handler cannot wait, because it
-runs on the event loop and would stop every other connection. Instead it
-answers `(awaiting thunk)`. The server runs `thunk` on a coroutine of its
-own, and what `thunk` returns is the answer: a response or a reader. Inside
-it, the calls below wait without blocking anything else, and it can read its
-own body as it arrives.
+Sometimes a handler cannot answer yet. The handler waits for another
+request, for a moment to pass, for a DNS lookup, or for work that another
+thread does. A plain handler cannot wait, because a plain handler runs on
+the event loop and would stop every other connection. Instead the handler
+answers `(awaiting thunk)`. The server runs `thunk` on a separate coroutine,
+and the value that `thunk` returns is the answer: a response or a reader.
+Inside `thunk`, the calls on this page wait without blocking anything else.
+`thunk` can also read the body of its request as the body arrives.
 
 ```scheme
 ;; GET /wait waits until a POST arrives, then answers with the POST's body
@@ -27,46 +27,51 @@ own body as it arrives.
           (make-response 200 #f '() (string->utf8 "woke them\n")))))))
 ```
 
-[long-poll.sps](../examples/long-poll.sps) is this, with a deadline and a
-client that leaves forgotten.
+[long-poll.sps](../examples/long-poll.sps) is this example with a deadline.
+long-poll.sps also forgets a client that leaves.
 
 ## Waiting for an event: `await`
 
 - `(await register)` calls `register` with `resume`, then waits until
-  something calls `resume`, and gives back what `resume` was called with.
+  something calls `resume`, and returns the value that `resume` was called
+  with.
 - Call `resume` once. A second call wakes nothing, and the server logs
   `late-resume await`.
-- Only a handler that answered `awaiting` can wait, and so can the reader or
-  the producer it answers with. A wait anywhere else fails the handler: the
-  client gets `500`, and the server logs `handler-failed`.
-- While a handler waits, the next request on its connection waits too. Other
-  connections go on.
-- A wait leaves every `dynamic-wind` around it and comes back in: each one's
-  after thunk runs as the wait starts, and its before thunk as the code
-  resumes. So don't release a resource in an after thunk, or it is released
-  at every wait: release it when your code returns, or in an exception
-  handler. Chez's `critical-section` and `with-mutex` are `dynamic-wind`s
-  too, so neither holds across a wait.
-- A waiting handler holds about 0.7 KB until its wait ends, and about 16 B
-  more for each call deep it waits (1.7 KB 64 calls deep). Once it has
-  answered, its connection holds no more than any other.
+- Only a handler that answered `awaiting` can wait. The reader or the
+  producer that such a handler answers with can also wait. A wait in any
+  other place fails the handler: the client receives `500`, and the server
+  logs `handler-failed`.
+- While a handler waits, the next request on the same connection also waits.
+  Other connections continue.
+- A wait leaves every `dynamic-wind` around it and enters it again. The
+  after thunk of each `dynamic-wind` runs when the wait starts, and the
+  before thunk runs when the code resumes. So do not release a resource in
+  an after thunk, because the resource would be released at every wait.
+  Release the resource when your code returns, or in an exception handler.
+  The Chez forms `critical-section` and `with-mutex` are also
+  `dynamic-wind`s, so neither stays in effect across a wait.
+- A waiting handler uses about 0.7 KB until its wait ends, and about 16 B
+  more for each level of call depth at which it waits (1.7 KB at a depth of
+  64 calls). After the handler has answered, its connection uses no more
+  memory than any other connection.
 
 ## When the client leaves
 
 If the client closes or resets the connection while your handler waits:
 
-- The wait it is in raises `&client-closed` (check with `client-closed?`). If
-  it is not waiting just then, its next wait does. This happens once: after
-  it, waits work as before. A reader or a producer that waits is told the
-  same way.
-- Let it raise, and the server answers nothing and closes the connection,
-  logging nothing.
-- Catch it to clean up, such as to drop a `resume` you kept, or to answer
-  anyway: a client that only half-closed its side still reads your answer.
-- A `resume` called after the close ended its wait wakes nothing, and the
-  server logs `late-resume await`, as after a deadline.
+- The wait that the handler is in raises `&client-closed` (check with
+  `client-closed?`). If the handler is not waiting at that moment, its next
+  wait raises `&client-closed`. This happens once. After that, waits work as
+  before. A reader or a producer that waits is told in the same way.
+- If you let the condition propagate, the server sends no response, closes
+  the connection, and logs nothing.
+- Catch the condition to clean up, for example to drop a `resume` that you
+  kept, or to answer anyway. A client that only half-closed its side still
+  reads your answer.
+- A `resume` that is called after the close ended its wait wakes nothing,
+  and the server logs `late-resume await`, as after a deadline.
 - Behind a proxy such as Caddy, a client that leaves makes the proxy close
-  its connection to this server, so your handler is told then too.
+  its connection to this server. So your handler is also told in that case.
 
 ```scheme
 ;; a long poll that forgets a client that left
@@ -82,14 +87,14 @@ If the client closes or resets the connection while your handler waits:
 
 ## Waiting for a time: `sleep-ms` and `with-deadline`
 
-- `(sleep-ms n)` waits `n` milliseconds: a 10 ms sleep took 10 to 14 ms.
-- `(with-deadline ms thunk)` runs `thunk` and gives back what it returns.
-  Once `ms` milliseconds have passed, the wait `thunk` is in raises
-  `&deadline-passed`, and so does every wait inside it after that.
-  `deadline-passed?` tells you it was the deadline. Code that is not waiting
-  is never cut short.
-- A `resume` called after its deadline wakes nothing, and the server logs
-  `late-resume await`, as for a second call.
+- `(sleep-ms n)` waits `n` milliseconds. A 10 ms sleep took 10 to 14 ms.
+- `(with-deadline ms thunk)` runs `thunk` and returns what `thunk` returns.
+  After `ms` milliseconds have passed, the wait that `thunk` is in raises
+  `&deadline-passed`. Every later wait inside `thunk` also raises
+  `&deadline-passed`. `deadline-passed?` tells you that the condition came
+  from the deadline. Code that is not waiting is never interrupted.
+- A `resume` that is called after its deadline wakes nothing, and the server
+  logs `late-resume await`, as for a second call.
 
 ```scheme
 ;; answer 504 if no POST comes within 30 seconds
@@ -104,22 +109,26 @@ If the client closes or resets the connection while your handler waits:
 
 ## Looking up a name: `resolve`
 
-- `(resolve host)` waits for the system's resolver and gives back the
-  addresses as strings: `("::1" "127.0.0.1")` for `"localhost"`, about
+- `(resolve host)` waits for the resolver of the system and returns the
+  addresses as strings: `("::1" "127.0.0.1")` for `"localhost"`, in about
   0.2 ms.
 - A name that does not resolve raises `&resolve-error` (check with
-  `resolve-error?`). `(resolve-error-reason e)` says why: `EAI_NONAME` for a
-  name no one knows, or `invalid-name` for one that cannot be asked about:
-  empty, too long, or with a NUL in it.
-- A lookup a deadline ends is cancelled if it has not begun yet. Either
-  way it still answers later, and the server logs `late-resume resolve`.
+  `resolve-error?`). `(resolve-error-reason e)` returns the reason:
+  `EAI_NONAME` for a name that no resolver knows, or `invalid-name` for a
+  name that cannot be looked up because it is empty, too long, or contains a
+  NUL.
+- A lookup that a deadline ends is cancelled if the lookup has not begun
+  yet. In both cases the result of the lookup still arrives later, and the
+  server logs
+  `late-resume resolve`.
 
 ## Waiting for another thread: `await-outside`
 
 Some work can only block: a database query through a C library, or a
-password hash that is slow on purpose. Done in a handler, it stops every
-connection. Hand it to a thread of your own instead, and wait for the answer
-with `await-outside`. The loop serves everyone else meanwhile.
+password hash that is deliberately slow. If a handler does such work, every
+connection stops. Pass the work to your own thread instead, and wait for the
+result with `await-outside`. During that time the loop serves all other
+connections.
 
 ```scheme
 ;; one worker thread runs each job in turn
@@ -150,76 +159,83 @@ with `await-outside`. The loop serves everyone else meanwhile.
     (if (eq? (car answer) 'ok) (cdr answer) (raise (cdr answer)))))
 ```
 
-- `(await-outside register)` calls `register` with `resume`, then waits
-  until a value `resume` was called with reaches the loop, and gives it back.
-- **`resume` may be called from any thread**, the loop's own too. It
-  answers `#t` if the value was posted, or `#f` if not: it was called
-  before, or the server has stopped.
-- `#t` means posted, not seen. If a deadline or the client's close ends the
-  wait first, the wait raises as any wait does, and the value that comes
-  later is dropped. That is normal for a worker, so nothing is logged.
-- A second call of the same `resume` answers `#f`, and the server logs
+- `(await-outside register)` calls `register` with `resume`. Then it waits
+  until a value that `resume` was called with reaches the loop, and returns
+  that value.
+- **`resume` may be called from any thread**, including the thread of the
+  loop. `resume` returns `#t` if the value was posted. `resume` returns `#f`
+  if the value was not posted, because `resume` was called before or the
+  server has stopped.
+- `#t` means that the value was posted, not that the handler saw it. If a
+  deadline or the close of the client ends the wait first, the wait raises
+  as any wait does, and the value that arrives later is discarded. This is
+  normal for a worker, so nothing is logged.
+- A second call of the same `resume` returns `#f`, and the server logs
   `late-resume await-outside`.
-- The handler always waits for the loop's next turn, even if `register`
-  calls `resume` itself.
-- A value and a deadline that come in the same turn: the value wins. The
-  server hands values over before it fires that turn's timers. The
-  deadline has still passed, though, so the next wait inside it raises.
-- Everything else stays on the loop's thread: only this `resume` may be
-  called from another. A wait begun on another thread, `await-outside` or
-  any other, raises there.
+- The handler always waits for the next turn of the loop, even if `register`
+  itself calls `resume`.
+- When a value and a deadline arrive in the same turn, the value wins. The
+  server delivers values before it fires the timers of that turn. The
+  deadline has still passed, however, so the next wait inside the deadline
+  raises.
+- Everything else stays on the thread of the loop. Only this `resume` may be
+  called from another thread. A wait that begins on another thread, with
+  `await-outside` or any other call, raises on that thread.
 
 ### Traps
 
-- **Bind a worker's blocking C call `__collect_safe`.** Chez stops every
-  thread to collect garbage. A thread stuck in an ordinary C call can't
-  stop, so the loop waits for it at its next collection, and the whole
-  server freezes. chez-sqlite3 binds its calls this way. Plain Scheme code
-  on a worker is fine, and so is a worker waiting in Chez's own `sleep`,
-  `condition-wait` or `mutex-acquire`.
-- **Don't call `(collect)` yourself** once you have workers: Chez refuses
-  it while another thread is computing. Its automatic collections still
-  happen.
-- **`register` runs on the loop's thread.** It should only hand the work
-  over. Work done in it blocks the server.
+- **Bind the blocking C call of a worker as `__collect_safe`.** Chez stops
+  every thread to collect garbage. A thread that is inside an ordinary C
+  call cannot stop. So at its next collection the loop waits for that
+  thread, and the whole server freezes. chez-sqlite3 binds its calls in this
+  way. Plain Scheme code on a worker is safe. A worker that waits in the
+  Chez procedures `sleep`, `condition-wait` or `mutex-acquire` is also safe.
+- **Do not call `(collect)` yourself** when you have workers. Chez refuses
+  `(collect)` while another thread is computing. The automatic collections
+  of Chez still happen.
+- **`register` runs on the thread of the loop.** `register` should only pass
+  the work to the worker. Work that is done in `register` blocks the server.
 - **Catch on the worker.** A worker that raises never calls `resume`, and
-  the handler waits forever. Catch, post the condition, and raise it on the
-  handler's side, as above. Put a deadline around every outside wait.
-- **A deadline doesn't stop the worker.** The handler gets
-  `&deadline-passed` at once; the worker runs on, and its answer is
-  dropped. Cancel what you can, and bound your queue, or abandoned jobs
-  pile up.
-- **Don't act on `#t`.** Don't commit anything because `resume` said `#t`:
-  the client may never get the answer.
-- **Hand over plain data.** A worker must not touch the request, its body,
-  a transport, or a plain `await`'s `resume`. Take what it needs out of the
-  request first.
+  the handler waits forever. Catch the condition, post it, and raise it on
+  the side of the handler, as in the example above. Put a deadline around
+  every outside wait.
+- **A deadline does not stop the worker.** The handler receives
+  `&deadline-passed` immediately. The worker continues to run, and its
+  result is discarded. Cancel what you can, and limit the size of your
+  queue. Otherwise abandoned jobs accumulate.
+- **Do not act on `#t`.** Do not commit anything because `resume` returned
+  `#t`. The client may never receive the response.
+- **Pass plain data.** A worker must not touch the request, the body of the
+  request, a transport, or the `resume` of a plain `await`. Take what the
+  worker needs out of the request first.
 - **Log from the handler.** A worker has its own current ports and its own
-  values of Chez's thread parameters.
-- **Use a Chez thread,** one made by `fork-thread`. A thread a C library
-  made can't call `resume`.
-- **Don't hold a lock of your own over the wait.** A wait leaves every
-  `with-mutex` around it, and takes the lock again as it resumes, on the
-  loop's thread: if a worker holds it then, the whole server waits.
-- **Order holds per thread.** Values one thread posts arrive in the order it
-  posted them. Across threads there is no order.
-- **After the server stops, `resume` answers `#f`.** That is not an error
-  to retry. A handler still waiting then is never woken.
+  values of the thread parameters of Chez.
+- **Use a Chez thread,** a thread made by `fork-thread`. A thread that a C
+  library made cannot call `resume`.
+- **Do not hold your own lock across the wait.** A wait leaves every
+  `with-mutex` around it, and takes the lock again when it resumes, on the
+  thread of the loop. If a worker holds the lock at that moment, the whole
+  server waits.
+- **Order is kept for each thread.** The values that one thread posts arrive
+  in the order in which that thread posted them. There is no order between
+  threads.
+- **After the server stops, `resume` returns `#f`.** This is not an error to
+  retry. A handler that is still waiting at that time is never woken.
 
 [worker.sps](../examples/worker.sps) runs a slow job on a worker, with a
 deadline.
 
 ## Testing a handler that waits
 
-`(http-server testing)` runs one with no socket, on a clock your test
-moves, and your test answers its lookups and plays its worker threads: see
-[Testing handlers](testing.md).
+`(http-server testing)` runs such a handler with no socket, on a clock that
+your test controls. Your test supplies the results of the lookups of the
+handler and plays its worker threads. See [Testing handlers](testing.md).
 
 ## Reading the body: `next-body-piece` and `body-input-port`
 
-A handler that waits can read its own body from its thunk, before it
-answers, by pulling it. So code written to read a port can read the body as
-it arrives:
+A handler that waits can read the body of its request from its thunk, before
+the handler answers, by pulling the body. So code that is written to read a
+port can read the body as the body arrives:
 
 ```scheme
 ;; echo the body back, read through a port
@@ -240,57 +256,62 @@ it arrives:
            (loop (+ n (bytevector-length piece))))))))
 ```
 
-- `(next-body-piece)` gives the body's next piece, a bytevector of a byte or
-  more that is yours to keep, or the eof object at the end, and again after
-  it. A request with no body gives the eof object at once.
-- `(body-input-port)` is a binary input port over it, so `get-bytevector-all`,
-  `get-bytevector-n` and `get-u8` work. For text, wrap it:
+- `(next-body-piece)` returns the next piece of the body, or the eof object
+  at the end of the body and on every call after the end. A piece is a
+  bytevector of one byte or more, and you may keep it. For a request with no
+  body, `(next-body-piece)` returns the eof object immediately.
+- `(body-input-port)` returns a binary input port over the body, so
+  `get-bytevector-all`, `get-bytevector-n` and `get-u8` work. For text, wrap
+  the port:
   `(transcoded-port (body-input-port) (make-transcoder (utf-8-codec)))`.
-  Making the port reads nothing; its first read does.
-- Only the thunk itself can pull, until it answers, and a thunk it answers
-  `awaiting` with in turn. A reader, a producer or a plain handler cannot.
-- The first pull asks for the body: a client that sent
-  `Expect: 100-continue` gets `100 Continue` then. A handler that never
-  pulls never sends it.
-- The server reads only as fast as you take pieces, so it holds one read at
-  most for you.
-- Give a cap to the first call, `(next-body-piece 65536)` or
-  `(body-input-port 65536)`, below `CHEZ_HTTP_MAX_BODY_BYTES`, which caps
-  every body. A later call that names another cap is an error.
-- If the body fails, because it passes a cap, is malformed, stalls past the
-  body deadline, or has trailers past a header limit, the call raises
-  `&body-failed` once it has given you the pieces before it, and so does
-  every call after. `(body-failed-reason e)` says why, such as
-  `body-too-large`, and `(body-failed-status e)` is the status the server
-  answers if you let the raise out, logged `request-refused`, not
-  `handler-failed`: 413, 400, 408 or 431
-  ([Responses](responses.md#responses-that-the-server-writes-itself)).
-  Catch it to answer yourself. Either way the connection closes after the
-  answer.
-- Answer before the body's end, and the server sends your answer at once,
-  then closes the connection.
-- If the client leaves before the body's end, the call raises
-  `&client-closed`, and so does every call after.
-- A call with a piece or the end ready answers at once. One that must wait
-  for the client is a wait like the others: inside a `with-deadline` that
-  has passed it raises `&deadline-passed`, losing nothing, so you can read
-  on outside it.
-- A pulled body runs on your thunk's one coroutine whatever its size, where
-  a reader the thunk answers with runs one for each piece: at 1 MiB, 1 to
-  67.
+  Making the port reads nothing. The first read from the port does.
+- Only the thunk can pull, and only until the thunk answers. If the thunk
+  answers with `awaiting` again, that next thunk can also pull. A reader, a
+  producer or a plain handler cannot pull.
+- The first pull asks for the body. A client that sent
+  `Expect: 100-continue` receives `100 Continue` at that moment. A handler
+  that never pulls never sends `100 Continue`.
+- The server reads only as fast as you take pieces, so the server keeps at
+  most one read for you.
+- Pass a limit to the first call, as in `(next-body-piece 65536)` or
+  `(body-input-port 65536)`, below `CHEZ_HTTP_MAX_BODY_BYTES`, which limits
+  every body. A later call that passes a different limit is an error.
+- The body can fail: it exceeds a limit, is malformed, stalls past the body
+  deadline, or has trailers that exceed a header limit. In that case the
+  call raises `&body-failed`, after you have received the pieces that
+  arrived before the failure. Every later call also raises `&body-failed`.
+  `(body-failed-reason e)` returns the reason, such as `body-too-large`.
+  `(body-failed-status e)` returns the status that the server responds with
+  if you let the condition propagate: 413, 400, 408 or 431
+  ([Responses](responses.md#responses-that-the-server-writes-itself)). The
+  server logs that response as `request-refused`, not `handler-failed`.
+  Catch the condition to answer yourself. In both cases the connection
+  closes after the response.
+- If you answer before the end of the body, the server sends your response
+  immediately and then closes the connection.
+- If the client leaves before the end of the body, the call raises
+  `&client-closed`, and every later call also raises `&client-closed`.
+- A call returns immediately when a piece or the end is ready. A call that
+  must wait for the client is a wait like the other waits. Inside a
+  `with-deadline` that has passed, such a call raises `&deadline-passed` and
+  loses no data, so you can continue to read outside the `with-deadline`.
+- A pulled body runs on the one coroutine of your thunk, whatever the size
+  of the body. A reader that the thunk answers with runs one coroutine for
+  each piece. For a 1 MiB body that is 1 coroutine compared with 67.
 
 ## Costs to know
 
 Inside a handler that waits, `guard` costs about 0.4 KB each time it runs,
-and about 1.2 KB when it catches an `error`. `with-exception-handler`
-costs about 0.15 KB, or 0.3 KB once the code inside it waits. Don't escape
-from a raise by `call/1cc`: once the code inside it waits, or raises with
-`error`, the escape costs 3.4 KB or more. One by `call/cc` costs a little
-less than `guard`.
+and about 1.2 KB when it catches an `error`. `with-exception-handler` costs
+about 0.15 KB, or 0.3 KB when the code inside it waits. Do not escape from a
+raise with `call/1cc`. When the code inside the `call/1cc` waits, or raises
+with `error`, the escape costs 3.4 KB or more. An escape with `call/cc`
+costs a little less than `guard`.
 
 `await-outside` costs about 0.4 KB and 0.2 µs more than `await` when many
-end in one turn, and about 1.3 KB and 1.2 µs more one at a time, since each
-takes a turn of the loop. A worker's `resume` reaches its handler in about
-10 µs, or about 0.3 ms with 256 waits answered at once. A loop that never
-waits outside makes no async handle, and an open one costs nothing while
-idle ([Performance](performance.md#waiting-for-another-thread)).
+waits end in one turn. It costs about 1.3 KB and 1.2 µs more when the waits
+end one at a time, because each wait then takes a turn of the loop. The
+`resume` of a worker reaches its handler in about 10 µs, or in about 0.3 ms
+when 256 waits end at the same time. A loop that never waits outside makes
+no async handle, and an open async handle costs nothing while it is idle
+([Performance](performance.md#waiting-for-another-thread)).
