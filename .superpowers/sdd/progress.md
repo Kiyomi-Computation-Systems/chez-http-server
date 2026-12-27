@@ -187,3 +187,11 @@ MERGED to main on 2026-12-26, on the owner's "do it" to the ritual, the tag and 
 - **Open:** #272, on main's tip, CI green. The Docker container has no akku.
 
 NEXT: `akku publish` of 0.12.0 from its tag and of 0.13.0 from its own, from a fresh clone with the release key, and #272's ritual, each when the owner asks. The rest is carried from the entries above.
+
+**0.13.0 SUBMITTED to Akku (2026-12-26),** on the owner's "lets publish to akku"; **0.12.0 is not to be submitted,** on the owner's "dont submit 0.12.0".
+- **From a fresh clone at the tag** (HEAD 2282f96, the tag's signature the release key's, the tree clean), with akku 1.2.0 from the store and a `gpg` wrapper first on `PATH` naming the release key, its probe signature the release key's. Run under `LANG=en_US.UTF-8`.
+- **The dry run's entry, answered "n":** chez-http-server 0.13.0, the https git location, tag v0.13.0, revision 2282f9679af0f20c86d04e023ea3264345f8eb8c, depends chez-libuv `^0.12.0`, chez-httparse `^0.6.0`, chez-uri `^0.9.0`, byte-machine `^0.9.0`, depends/dev chez-cmark-gfm `^2.0.0`.
+- **Its leftover `.akku` removed, then "y":** "Queued" for the `.akku`, its `.sig` and `.key`; `gpg --verify` of the pair: `VALIDSIG CC2923E50902E936049B696B9EBA259B8EAC5130`.
+- **Not listed yet, and not polled:** the index held chez-http-server at 0.9.1 and 0.11.0 earlier today. A listing has taken from hours to days.
+
+NEXT: once the owner says 0.13.0 is listed, the install check from the index in a throwaway project; #272's ritual, when the owner asks. The rest is carried from the entries above, less `akku publish` 0.12.0.
