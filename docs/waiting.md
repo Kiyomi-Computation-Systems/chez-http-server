@@ -264,7 +264,7 @@ it arrives:
   `body-too-large`, and `(body-failed-status e)` is the status the server
   answers if you let the raise out, logged `request-refused`, not
   `handler-failed`: 413, 400, 408 or 431
-  ([Responses](responses.md#what-the-server-answers-by-itself)).
+  ([Responses](responses.md#responses-that-the-server-writes-itself)).
   Catch it to answer yourself. Either way the connection closes after the
   answer.
 - Answer before the body's end, and the server sends your answer at once,

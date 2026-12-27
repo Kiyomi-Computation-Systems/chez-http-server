@@ -1,84 +1,92 @@
 # Responses
 
 Your handler returns a response: a status, a reason phrase, headers, and a
-body, which is a bytevector, `#f` for none, a producer that streams it, or a
-sized body, a producer with its length ([Bodies and streaming](bodies.md)).
-The server adds the rest:
+body. The body is a bytevector, `#f` for no body, a producer that streams
+the body, or a sized body, which is a producer with its length
+([Bodies and streaming](bodies.md)). The server adds the other parts:
 
-- the reason phrase (`OK`, `Not Found`, ...) when you give `#f`;
-- `Content-Length`, counted from your body, or a sized body's length; for a
-  producer's body, `Transfer-Encoding: chunked` to HTTP/1.1, and no length to
-  HTTP/1.0, whose connection then closes after it;
+- the reason phrase (`OK`, `Not Found`, ...) when you pass `#f`;
+- `Content-Length`, counted from your body, or the length of a sized body;
+- for the body of a producer, `Transfer-Encoding: chunked` to an HTTP/1.1
+  client. An HTTP/1.0 client receives no length, and the connection then
+  closes after the response;
 - `Connection: close` when the connection closes after this response, and
-  `Connection: keep-alive` to an HTTP/1.0 client that asked to keep it open;
+  `Connection: keep-alive` to an HTTP/1.0 client that asked to keep the
+  connection open;
 - `Date`, unless you set your own.
 
 To close the connection after your response, add `Connection: close`.
 
 ## Bodies that are not sent
 
-A client reads no body in these answers, so the server sends none, even if
-you gave one:
+A client reads no body in these responses, so the server sends no body,
+even if your response has one:
 
-| Answer | On the wire |
+| Response | What the server sends |
 |:--|:--|
-| to a `HEAD` request | your body's `Content-Length`, no body |
+| to a `HEAD` request | the `Content-Length` of your body, no body |
 | `204 No Content` | no `Content-Length`, no body |
 | `304 Not Modified` | no `Content-Length`, no body |
 | a `2xx` to a `CONNECT` | no `Content-Length`, no body |
 
-Give a `HEAD` the body a `GET` would get, a bytevector or a sized body, and
-the client learns its length. Give it `#f`, or a producer, and no length is
-sent. A producer is never called, a sized body's included.
+For a `HEAD` request, use the body that a `GET` would receive, as a
+bytevector or a sized body. The client then learns the length of the body.
+If you use `#f` or a producer, no length is sent. When the server sends no
+body, the server never calls a producer, including the producer of a sized
+body.
 
-## What gets 500
+## What the server replaces with 500
 
-The server will not write a response that could confuse the client. It
-answers `500 Internal Server Error` instead, logs why, and closes the
-connection:
+The server does not write a response that could confuse the client. The
+server responds with `500 Internal Server Error` instead, logs the reason,
+and closes the connection. This applies to:
 
-- a status outside 200–599 (a `1xx` is never a final answer);
-- a reason phrase that is not a bytevector, or has a control character;
-- a header name with a character names cannot have, such as a space or a
-  colon, or a value with a control character (a CR or LF could split your
-  response in two);
-- a `Content-Length` or `Transfer-Encoding` header: the server writes those;
+- a status outside 200–599 (a `1xx` is never a final response);
+- a reason phrase that is not a bytevector, or that has a control character;
+- a header name with a character that a header name cannot have, such as a
+  space or a colon, or a header value with a control character (a CR or LF
+  could split your response in two);
+- a `Content-Length` or `Transfer-Encoding` header, because the server
+  writes those headers;
 - a `Connection` header other than `close`;
 - a body that is not a bytevector, a producer, a sized body or `#f`, or an
-  answer that is none of a response, a reader, `awaiting` or a switch
+  answer that is not a response, a reader, `awaiting` or a switch
   ([Handlers](handlers.md)).
 
-## What the server answers by itself
+## Responses that the server writes itself
 
-Some requests never reach your handler. The server answers them itself, with
-no body, and then closes the connection: what the client sends after such a
-request cannot be read safely.
+Some requests never reach your handler. The server writes the response to
+these requests itself, with no body, and then closes the connection. The
+server closes the connection because it cannot safely read what the client
+sends after such a request.
 
-| Answer | When |
+| Response | When |
 |:--|:--|
 | `301 Moved Permanently` | brackets or pipes in a GET or HEAD target ([Requests](requests.md)) |
-| `400 Bad Request` | a request, target or `Host` the server cannot accept; more than 4 bytes of empty lines (two CRLFs) before a request line, or more than one space between its parts; or a chunk size of more than 16 hex digits |
+| `400 Bad Request` | a request, target or `Host` the server cannot accept; more than 4 bytes of empty lines (two CRLFs) before a request line, or more than one space between the parts of the request line; or a chunk size of more than 16 hex digits |
 | `408 Request Timeout` | the headers took longer than `CHEZ_HTTP_READ_HEADER_TIMEOUT`, or the body paused longer than `CHEZ_HTTP_BODY_INACTIVITY_TIMEOUT` |
-| `413 Content Too Large` | a body over `CHEZ_HTTP_MAX_BODY_BYTES`, or over a `read-whole-body` cap, or a chunked body's extensions over 16 KiB |
+| `413 Content Too Large` | a body over `CHEZ_HTTP_MAX_BODY_BYTES`, or over a `read-whole-body` limit, or the extensions of a chunked body over 16 KiB |
 | `414 URI Too Long` | a target over `CHEZ_HTTP_MAX_TARGET_BYTES` |
-| `431 Request Header Fields Too Large` | headers, or a chunked body's trailers, over one of the four header limits |
-| `500 Internal Server Error` | your handler raised, or gave an answer listed above |
+| `431 Request Header Fields Too Large` | headers, or the trailers of a chunked body, over one of the four header limits |
+| `500 Internal Server Error` | your handler raised, or returned an answer that is listed above |
 | `501 Not Implemented` | another coding before `chunked`, as in `Transfer-Encoding: gzip, chunked` |
-| `505 HTTP Version Not Supported` | HTTP/2's opening line, `PRI * HTTP/2.0`, or a version not 1.x: HTTP/0.9 (`GET /` with no version) or `HTTP/2.0` |
+| `505 HTTP Version Not Supported` | the opening line of HTTP/2, `PRI * HTTP/2.0`, or a version that is not 1.x: HTTP/0.9 (`GET /` with no version) or `HTTP/2.0` |
 
-Each answer but the `301` and the `500` is logged as one line, what refused
-the request and who sent it, as the client's address (`-` if unknown):
+The server logs each of these responses, except the `301` and the `500`, as
+one line. The line contains what refused the request and the address of the
+client that sent the request (`-` if the address is unknown):
 
 ```text
 request-refused 400 invalid-host 127.0.0.1
 request-refused 400 invalid-header-token 127.0.0.1
 ```
 
-A malformed request is named by the parser's error. A `500` is logged
-`handler-failed` or `invalid-response` instead.
+For a malformed request, the line contains the error of the parser. A `500`
+is logged as `handler-failed` or `invalid-response` instead.
 
-When a request breaks more than one rule, the rule its bytes break first
-decides the answer, however the bytes arrived: a target over its limit and
-then a byte no target may hold is a `414`, not a `400`.
+When a request breaks more than one rule, the rule that the bytes of the
+request break first decides the response. The way that the bytes arrived
+does not matter. For example, a target that is over its limit and then has
+a byte that no target may contain receives `414`, not `400`.
 
-The limits are in [Configuration](configuration.md).
+[Configuration](configuration.md) lists the limits.
