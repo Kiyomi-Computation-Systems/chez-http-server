@@ -48,7 +48,8 @@ included.
 - **A submodule pin:** move the pin, `Akku.manifest`'s range for it and
   `Akku.lock` (`akku lock` writes it) together, on a commit of their own.
   `make check-pins` fails until all three agree. Where akku is installed,
-  `make check-akku` installs the package as a user would.
+  as in the Guix container, `make check-akku` installs the package as a
+  user would.
 - **Third-party code or a test corpus:** name it and its license in NOTICE.
   Files under `test/vendor/` are never edited by hand; `make corpus-refresh`
   re-vendors one from upstream.

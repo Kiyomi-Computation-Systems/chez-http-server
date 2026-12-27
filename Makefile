@@ -302,11 +302,12 @@ check-site: site-deps srfi ## Test the site generator, then render docs/ in memo
 	@CHEZSCHEMELIBDIRS=$(SITE_LIBDIRS):tests:$(SRFI_LIBS) $(CHEZ) --program tests/site-render-unit.sps
 	@CHEZSCHEMELIBDIRS=$(SITE_LIBDIRS) SITE_REF="$(SITE_REF)" $(CHEZ) --program tests/site-check.sps
 
-check-site-deps: ## Test the site's and the Akku scripts offline: fetch-akku-lock, check-akku-lock and check-akku-manifest on fakes, make srfi in a path with a space
+check-site-deps: ## Test the site's, the Akku and the vtest build scripts offline: fetch-akku-lock, check-akku-lock, check-akku-manifest and build-vtest on fakes, make srfi in a path with a space
 	@sh tests/srfi-links.sh
 	@sh tests/fetch-akku-lock.sh
 	@sh tests/check-akku-lock.sh
 	@CHEZ="$(CHEZ)" sh tests/check-akku-manifest.sh
+	@sh tests/build-vtest-kept.sh
 
 # Needs a working akku and its index (`akku update` refreshes it); where akku
 # is missing or cannot lock at all, the check says so and passes.
@@ -326,7 +327,7 @@ check-akku: check-akku-lock ## Install this checkout with Akku as a consumer wou
 # Guix, holding manifest.scm's toolchain and the clients the suites run.
 # check-guix runs the launcher's own tests on the host, which need no Guix,
 # then scripts/guix-env-selftest in the container, which ends by running
-# check-help, test, check-site-deps and check-site there.
+# check-help, test, check-site-deps, check-site and check-akku there.
 check-guix: ## Test scripts/guix-env on the host, then the toolchain and every suite inside the pinned Guix container
 	@sh tests/guix-env-launcher.sh
 	@command -v guix >/dev/null 2>&1 || { echo "check-guix: guix not found; the container's checks run on a Guix host" >&2; exit 2; }

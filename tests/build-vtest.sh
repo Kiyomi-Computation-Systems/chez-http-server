@@ -2,7 +2,9 @@
 # tests/build-vtest.sh DIR COMMIT BUILD OUT — build vtest2, the black-box
 # lane's client, from the submodule DIR at COMMIT, in BUILD,
 # into OUT, with OUT.pin naming the commit it was built from.  A binary whose
-# stamp names COMMIT already is kept.
+# stamp names COMMIT already is kept, if it runs: one linked against
+# libraries that are gone, as after the Guix container's profile changes,
+# is built again.
 #
 # The commit's files come from DIR's git store (`git archive`), so no build
 # product lands in the submodule and an edit in it is never built.  A tree
@@ -16,8 +18,15 @@ set -eu
 dir=$1 commit=$2 build=$3 out=$4
 
 if [ -x "$out" ] && [ "$(cat "$out.pin" 2>/dev/null)" = "$commit" ]; then
-  echo "vtest: $out is built at $commit"
-  exit 0
+  # With no script to run vtest prints its usage, status 1. 126 and 127
+  # are the shell's and the loader's: the file cannot be run.
+  status=0
+  "$out" > /dev/null 2>&1 || status=$?
+  if [ "$status" -ne 126 ] && [ "$status" -ne 127 ]; then
+    echo "vtest: $out is built at $commit"
+    exit 0
+  fi
+  echo "vtest: $out is built at $commit but does not run (status $status); building it again" >&2
 fi
 [ -f "$dir/Makefile" ] || { echo "vtest: $dir holds no vtest2 checkout; run make submodules" >&2; exit 2; }
 

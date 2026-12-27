@@ -9,7 +9,8 @@
              (guix git-download)
              (guix utils)
              (gnu packages chez)
-             (gnu packages libevent))
+             (gnu packages libevent)
+             (gnu packages package-management))
 
 ;; Chez at this project's floor, 10.4.1 (README.org, ci.yml's
 ;; CHEZ_FLOOR_VERSION). The pin packages 10.4.0, so this is Guix's own
@@ -63,6 +64,24 @@
        (replace "chez-scheme-for-racket-bootstrap-bootfiles"
          chez-scheme-bootfiles-at-floor)))))
 
+;; Akku 1.2.0, for `make check-akku-lock` and `make check-akku`. The pin
+;; packages 1.1.0, which knows only the archive's old signing key and so
+;; refuses today's index. This is Guix's own recipe at the v1.2.0 tag's
+;; commit, built the first time in under a minute.
+(define akku-at-1.2.0
+  (package
+    (inherit akku)
+    (version "1.2.0")
+    (source
+     (origin
+       (inherit (package-source akku))
+       (uri (git-reference
+             (url "https://gitlab.com/akkuscm/akku.git")
+             (commit "4e734dfce6baa4f92ce17a40fb49db9abe58c0fa")))
+       (sha256
+        (base32 "14psjpjfmmfiz9vyirb6anc0z8p32m71mmp748zvzlxisn5d4ch5"))
+       (file-name (git-file-name "akku" "1.2.0"))))))
+
 (concatenate-manifests
  (list
   (packages->manifest
@@ -71,7 +90,8 @@
          ;; chez-libuv's floor (1.48.0), which its Makefile would pass over
          ;; for a vendored build. This one is node's, hidden from
          ;; `guix search` but public in (gnu packages libevent).
-         libuv-for-node-lts))
+         libuv-for-node-lts
+         akku-at-1.2.0))
   (specifications->manifest
    '(;; pkg-config finds the libuv above; gcc-toolchain builds
      ;; chez-libuv's shim against it, and vtest2.

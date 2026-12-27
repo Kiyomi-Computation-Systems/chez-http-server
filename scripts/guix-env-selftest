@@ -3,8 +3,8 @@
 # tests/guix-env-launcher.sh on the host, then this through
 # scripts/guix-env. Asserts what the environment exists for: the pinned
 # toolchain, an isolated HOME, no git credentials, and a network to fetch
-# with. Then runs the suites and the docs site's checks. Each failure names
-# its assertion.
+# with. Then runs the suites, the docs site's checks and the Akku
+# package's. Each failure names its assertion.
 set -u
 
 if [ -z "${GUIX_ENVIRONMENT:-}" ]; then
@@ -85,9 +85,9 @@ done
 # shell does not see a stub put first on the inherited PATH, and make
 # does. Compared by resolved path: a host or guix-home copy that is a
 # different store item is not the pinned one. The tools are the
-# toolchain's and the clients the suites run.
+# toolchain's, the clients the suites run, and akku.
 for mode in env -lc -lic; do
-  for tool in scheme gcc pkg-config git make curl ab python3 awk; do
+  for tool in scheme gcc pkg-config git make curl ab python3 awk akku; do
     if [ "$mode" = env ]; then
       p=$(command -v "$tool")
     else
@@ -126,6 +126,19 @@ if [ "$threaded" = threaded ]; then
   ok "chez-threaded"
 else
   bad "chez-threaded: '${chez:-unset}' answered '${threaded:-nothing}'"
+fi
+
+# Assertion 3a: akku is at the version whose keys check the archive's
+# signature today. An older one refuses the index, and `make
+# check-akku-lock` then skips.
+akku_floor=1.2.0
+# Standard output alone: Guile warns on standard error of a locale the
+# container does not have.
+akku_version=$(akku version 2>/dev/null)
+if at_least "$akku_floor" "$akku_version"; then
+  ok "akku-floor ($akku_version, floor $akku_floor)"
+else
+  bad "akku-floor: akku answered '${akku_version:-nothing}', not a version at or above $akku_floor"
 fi
 
 # Assertion 4: $(CC) is the profile's gcc, and it compiles and runs a
@@ -255,8 +268,9 @@ done
 [ "$cred_ok" -eq 1 ] && ok "no-git-credentials"
 
 # Assertion 11: the Makefile's own checks pass in here too: check-help;
-# test, which runs check-pins and every suite; and the docs site's.
-for target in check-help test check-site-deps check-site; do
+# test, which runs check-pins and every suite; the docs site's; and
+# check-akku, which locks and installs this checkout from the Akku index.
+for target in check-help test check-site-deps check-site check-akku; do
   if ! cleanmake --no-print-directory "$target"; then
     bad "make-$target"
   fi

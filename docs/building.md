@@ -126,7 +126,8 @@ scripts/guix-env              # or open a shell
 
 The command runs in a container built from the Guix commit pinned in
 `channels.scm` and the packages in `manifest.scm`: Chez Scheme 10.4.1,
-libuv 1.52.1, gcc, curl, ab, what vtest2 builds with, and cmark-gfm.
+libuv 1.52.1, gcc, curl, ab, what vtest2 builds with, cmark-gfm, and
+Akku 1.2.0.
 
 - **The first run is slow.** Guix fetches its pinned commit and the
   packages, then builds Chez from source, which alone takes about two
@@ -138,6 +139,8 @@ libuv 1.52.1, gcc, curl, ab, what vtest2 builds with, and cmark-gfm.
   linked worktree, also the main repository's `.git`): no git identity, no
   keys, no tokens. Edit, commit and push outside it.
 - **It sets `CHEZ` and `CC`,** so no `CHEZ=` is needed.
+- **It has akku,** so `scripts/guix-env make check-akku` checks
+  [the Akku package](#the-akku-package) with nothing installed.
 - **A server it runs answers on your machine.** It shares the network, so
   after `scripts/guix-env make run PROGRAM=examples/hello.sps`,
   `curl http://127.0.0.1:8080/` from outside answers `Hello`.
@@ -147,7 +150,8 @@ libuv 1.52.1, gcc, curl, ab, what vtest2 builds with, and cmark-gfm.
 
 `make check-guix`, run outside the container, tests the script, then checks
 the container from inside: the pinned tools, Chez and libuv at their floors,
-the isolation, and finally `make test` and `make check-site`. To move the
+the isolation, and finally `make test`, `make check-site` and
+`make check-akku`. To move the
 pin, change the commit in `channels.scm` (`guix describe -f channels` prints
 yours) and run `make check-guix`.
 
@@ -190,7 +194,7 @@ submodule, its range, then `akku lock`. It also fails when the package's
 version is not the latest release in `CHANGELOG.md`, so bump it in
 `Akku.manifest` with each release.
 
-`make check-akku` needs akku. It checks `Akku.lock` with
+`make check-akku` needs akku, which the Guix container has. It checks `Akku.lock` with
 `make check-akku-lock`, then installs this checkout into a scratch project as
 someone using the server would, with the dependencies `Akku.lock` locks, and
 checks that exactly `src/`'s libraries land, that

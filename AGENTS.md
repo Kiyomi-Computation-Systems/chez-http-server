@@ -80,6 +80,8 @@
   the toolchain has no `cc`), and mounts `scripts/guix-env-nsswitch.conf`
   over the host's `/etc/nsswitch.conf`. In a linked worktree it also
   shares the main repository's `.git`.
+* The container has akku 1.2.0: `scripts/guix-env make check-akku`
+  verifies the package there.
 * Verify a change to `channels.scm`, `manifest.scm` or the `guix-env`
   scripts with `make check-guix`, run on the host.
 
